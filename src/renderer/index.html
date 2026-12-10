@@ -110,6 +110,14 @@
 
         <div class="setting-row">
           <div>
+            <label class="setting-label" for="set-lid-pause-timeout">Lid-closed pause timeout (seconds)</label>
+            <p class="setting-help">Sleep if paused with lid closed (15–600 s, or 0 to disable)</p>
+          </div>
+          <input id="set-lid-pause-timeout" class="num-input" type="number" min="0" max="600" step="1">
+        </div>
+
+        <div class="setting-row">
+          <div>
             <label class="setting-label" for="set-lock-lid">Lock on lid close</label>
             <p class="setting-help">Run cinnamon-screensaver lock when lid closes</p>
           </div>

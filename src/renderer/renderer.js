@@ -63,7 +63,7 @@
   }
 
   function updateGraceTicker() {
-    if (!latestSnapshot || latestSnapshot.status !== 'Grace' || !latestSnapshot.graceStartedAt) {
+    if (!latestSnapshot || latestSnapshot.status !== 'Grace') {
       graceCountdown.classList.add('hidden');
       graceCountdown.textContent = '';
       if (graceTicker) {
@@ -73,12 +73,31 @@
       return;
     }
 
-    const remaining = Math.max(
-      0,
-      latestSnapshot.idleTimeoutMs - (Date.now() - latestSnapshot.graceStartedAt)
-    );
-    graceCountdown.textContent = `Idle timeout in ${formatDuration(remaining)} (paused/buffering)`;
-    graceCountdown.classList.remove('hidden');
+    if (
+      latestSnapshot.lidClosedPauseStartedAt !== null &&
+      latestSnapshot.lidClosedPauseEffectiveMs > 0
+    ) {
+      const remainingSec = Math.max(
+        0,
+        Math.ceil(
+          (latestSnapshot.lidClosedPauseEffectiveMs -
+            (Date.now() - latestSnapshot.lidClosedPauseStartedAt)) /
+            1000
+        )
+      );
+      graceCountdown.textContent = `No playback, sleeping in ${remainingSec} s`;
+      graceCountdown.classList.remove('hidden');
+    } else if (latestSnapshot.graceStartedAt !== null) {
+      const remaining = Math.max(
+        0,
+        latestSnapshot.idleTimeoutMs - (Date.now() - latestSnapshot.graceStartedAt)
+      );
+      graceCountdown.textContent = `Idle timeout in ${formatDuration(remaining)} (paused/buffering)`;
+      graceCountdown.classList.remove('hidden');
+    } else {
+      graceCountdown.classList.add('hidden');
+      graceCountdown.textContent = '';
+    }
 
     if (!graceTicker) {
       graceTicker = setInterval(updateGraceTicker, 1000);
@@ -171,6 +190,7 @@
   function populateSettingsForm(settings, dryRun) {
     document.getElementById('set-auto-activate').checked = Boolean(settings.autoActivate);
     document.getElementById('set-idle-timeout').value = settings.idleTimeoutMinutes;
+    document.getElementById('set-lid-pause-timeout').value = settings.lidClosedPauseTimeoutSec;
     document.getElementById('set-lock-lid').checked = Boolean(settings.lockOnLidClose);
     document.getElementById('set-display-off').checked = Boolean(settings.displayOffOnLidClose);
     document.getElementById('set-bat-warn').value = settings.batteryWarningPct;
@@ -221,6 +241,7 @@
     const patch = {
       autoActivate: document.getElementById('set-auto-activate').checked,
       idleTimeoutMinutes: Number(document.getElementById('set-idle-timeout').value),
+      lidClosedPauseTimeoutSec: Number(document.getElementById('set-lid-pause-timeout').value),
       lockOnLidClose: document.getElementById('set-lock-lid').checked,
       displayOffOnLidClose: document.getElementById('set-display-off').checked,
       batteryWarningPct: Number(document.getElementById('set-bat-warn').value),
