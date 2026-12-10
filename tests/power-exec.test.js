@@ -1,0 +1,313 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+
+const { createCommandRunner } = require('../src/platform/linux/exec');
+const { createGSettingsAdapter } = require('../src/platform/linux/gsettings');
+const { createInhibitorAdapter } = require('../src/platform/linux/inhibitor');
+const { createScreensaverAdapter } = require('../src/platform/linux/screensaver');
+const { createDpmsAdapter } = require('../src/platform/linux/dpms');
+const { createSuspendAdapter } = require('../src/platform/linux/suspend');
+const { createRecoveryManager } = require('../src/platform/linux/recovery');
+const { createPowerService } = require('../src/services/power');
+
+const GSETTINGS_FIXTURE = fs.readFileSync(
+  path.join(__dirname, 'fixtures', 'gsettings-power.txt'),
+  'utf8'
+);
+
+function makeFakeHarness({
+  dryRun = true,
+  failReadbackKey = null,
+  omitInhibitorFromList = false,
+  lockFails = false,
+  suspendRefused = false,
+  lidIsClosed = false
+} = {}) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-test-'));
+  const stateFile = path.join(tmpDir, 'original-settings.json');
+  const gsettingsState = {
+    'lid-close-ac-action': "'suspend'",
+    'lid-close-battery-action': "'suspend'",
+    'lid-close-suspend-with-external-monitor': 'false',
+    'inhibit-lid-switch': 'true'
+  };
+  const executedCommands = [];
+  const playerActions = [];
+
+  const execFileImpl = (cmd, args, opts, cb) => {
+    executedCommands.push({ cmd, args: [...args] });
+    assert.equal(opts.shell, false, 'execFile must never enable shell');
+
+    if (cmd === 'gsettings') {
+      const [sub, , key, val] = args;
+      if (sub === 'list-recursively') {
+        const lines = Object.entries(gsettingsState).map(
+          ([k, v]) => `org.cinnamon.settings-daemon.plugins.power ${k} ${v}`
+        );
+        return cb(null, lines.join('\n'), '');
+      }
+      if (sub === 'range') {
+        return cb(null, "enum\n'blank'\n'suspend'\n'nothing'\n", '');
+      }
+      if (sub === 'get') {
+        return cb(null, `${gsettingsState[key]}\n`, '');
+      }
+      if (sub === 'set') {
+        if (key !== failReadbackKey) {
+          gsettingsState[key] = val;
+        }
+        return cb(null, '', '');
+      }
+    }
+
+    if (cmd === 'systemd-inhibit' && args[0] === '--list') {
+      const line = omitInhibitorFromList
+        ? 'koket 1000 koket 14498 csd-power handle-lid-switch Multi block\n'
+        : 'koket 1000 koket 99999 closed-chord sleep Active block\n';
+      return cb(null, line, '');
+    }
+
+    if (cmd === 'cinnamon-screensaver-command') {
+      if (args[0] === '--lock') {
+        if (lockFails) {
+          const err = new Error('lock failed');
+          err.code = 1;
+          return cb(err, '', 'Screensaver not running');
+        }
+        return cb(null, '', '');
+      }
+      if (args[0] === '--query') {
+        return cb(null, lockFails ? 'The screensaver is inactive\n' : 'The screensaver is active\n', '');
+      }
+    }
+
+    if (cmd === 'xset') {
+      if (args[0] === 'q') {
+        return cb(null, 'DPMS is Enabled\n  Monitor is On\n', '');
+      }
+      return cb(null, '', '');
+    }
+
+    if (cmd === 'systemctl' && args[0] === 'suspend') {
+      if (suspendRefused) {
+        const err = new Error('Operation inhibited');
+        err.code = 1;
+        return cb(err, '', 'Operation inhibited by active inhibitor');
+      }
+      return cb(null, '', '');
+    }
+
+    return cb(null, '', '');
+  };
+
+  const spawnImpl = (cmd, args) => {
+    executedCommands.push({ cmd, args: [...args], spawned: true });
+    const child = new EventEmitter();
+    child.pid = 99999;
+    child.exitCode = null;
+    child.killed = false;
+    child.kill = () => {
+      child.killed = true;
+      child.exitCode = 0;
+      child.emit('exit', 0, 'SIGTERM');
+      return true;
+    };
+    return child;
+  };
+
+  const runner = createCommandRunner({ dryRun, execFileImpl, spawnImpl });
+  const gsettings = createGSettingsAdapter({ runner });
+  const inhibitor = createInhibitorAdapter({ runner });
+  const screensaver = createScreensaverAdapter({ runner });
+  const dpms = createDpmsAdapter({ runner });
+  const suspend = createSuspendAdapter({ runner });
+  const recovery = createRecoveryManager({
+    gsettings,
+    upower: { readSnapshot: async () => ({ lidIsClosed }) },
+    screensaver,
+    suspend,
+    stateFile
+  });
+
+  const mediaService = {
+    getSnapshot: () => ({
+      players: [
+        { id: 'brave.instance15153', status: 'Playing' },
+        { id: 'vlc.instance777', status: 'Playing' }
+      ],
+      playingPlayers: [
+        { id: 'brave.instance15153', status: 'Playing' },
+        { id: 'vlc.instance777', status: 'Playing' }
+      ]
+    }),
+    stopOrPausePlayers: async (ids) => {
+      playerActions.push(...ids);
+      return ids.map((id) => ({ playerId: id, ok: true, action: 'pause' }));
+    }
+  };
+
+  const notifications = [];
+  const power = createPowerService({
+    platform: {
+      runner,
+      gsettings,
+      inhibitor,
+      screensaver,
+      dpms,
+      suspend,
+      recovery,
+      statePaths: { originalSettingsFile: stateFile },
+      spawnWatchdog: () => ({ pid: 88888, stop: () => {} })
+    },
+    mediaService,
+    onNotification: (n) => notifications.push(n)
+  });
+
+  return {
+    tmpDir,
+    stateFile,
+    gsettingsState,
+    executedCommands,
+    playerActions,
+    notifications,
+    runner,
+    recovery,
+    power,
+    cleanup: () => fs.rmSync(tmpDir, { recursive: true, force: true })
+  };
+}
+
+test('Dry-run blocks EVERY mutating command while allowing read-only queries', async () => {
+  const h = makeFakeHarness({ dryRun: true });
+  try {
+    const armRes = await h.power.arm();
+    assert.equal(armRes.ok, true);
+    assert.equal(armRes.dryRun, true);
+    assert.equal(armRes.verified, false);
+
+    // GSettings values must remain completely unchanged
+    assert.equal(h.gsettingsState['lid-close-ac-action'], "'suspend'");
+    assert.equal(h.gsettingsState['lid-close-battery-action'], "'suspend'");
+
+    await h.power.handleProtectedLidClose({ lock: true, displayOff: true });
+    await h.power.reassertDisplayOffIfNeeded();
+    await h.power.handleProtectedLidOpen();
+    await h.power.teardown({
+      reason: 'finish-and-sleep',
+      suspendRequested: true,
+      trackedPlayers: ['brave.instance15153'],
+      lidIsClosed: true
+    });
+
+    // Verify no mutating commands reached execFileImpl or spawnImpl
+    const mutatingSeen = h.executedCommands.filter(
+      (c) =>
+        (c.cmd === 'gsettings' && c.args[0] === 'set') ||
+        c.cmd === 'systemd-inhibit' && c.spawned ||
+        (c.cmd === 'cinnamon-screensaver-command' && c.args[0] === '--lock') ||
+        (c.cmd === 'xset' && c.args[0] === 'dpms') ||
+        c.cmd === 'systemctl'
+    );
+    assert.deepEqual(mutatingSeen, []);
+
+    // Verify blockedHistory captured all mutating attempts
+    const blocked = h.runner.getBlockedHistory();
+    assert.ok(blocked.some((b) => b.cmd === 'systemd-inhibit'));
+    assert.ok(blocked.some((b) => b.cmd === 'gsettings' && b.args[0] === 'set'));
+    assert.ok(blocked.some((b) => b.cmd === 'cinnamon-screensaver-command' && b.args[0] === '--lock'));
+    assert.ok(blocked.some((b) => b.cmd === 'xset' && b.args[1] === 'force'));
+    assert.ok(blocked.some((b) => b.cmd === 'systemctl' && b.args[0] === 'suspend'));
+    assert.equal(fs.existsSync(h.stateFile), false, 'dry-run should not write recovery state');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('Live arming fails closed if gsettings read-back mismatches or inhibitor missing', async () => {
+  const h1 = makeFakeHarness({ dryRun: false, failReadbackKey: 'lid-close-battery-action' });
+  try {
+    const res1 = await h1.power.arm();
+    assert.equal(res1.ok, false);
+    assert.match(res1.reason, /Read-back mismatch/);
+    // Rolled back ac-action back to original 'suspend' and removed recovery file
+    assert.equal(h1.gsettingsState['lid-close-ac-action'], "'suspend'");
+    assert.equal(fs.existsSync(h1.stateFile), false);
+  } finally {
+    h1.cleanup();
+  }
+
+  const h2 = makeFakeHarness({ dryRun: false, omitInhibitorFromList: true });
+  try {
+    const res2 = await h2.power.arm();
+    assert.equal(res2.ok, false);
+    assert.match(res2.reason, /inhibitor/i);
+    assert.equal(fs.existsSync(h2.stateFile), false);
+  } finally {
+    h2.cleanup();
+  }
+});
+
+test('Live Finish & Sleep stops ONLY tracked player, restores settings, locks, releases inhibitor before suspend', async () => {
+  const h = makeFakeHarness({ dryRun: false, lockFails: true });
+  try {
+    const armRes = await h.power.arm();
+    assert.equal(armRes.ok, true);
+    assert.equal(armRes.verified, true);
+    assert.equal(h.gsettingsState['lid-close-ac-action'], "'nothing'");
+    assert.equal(h.gsettingsState['lid-close-battery-action'], "'nothing'");
+    assert.equal(fs.existsSync(h.stateFile), true);
+
+    const td = await h.power.teardown({
+      reason: 'finish-and-sleep',
+      suspendRequested: true,
+      trackedPlayers: ['brave.instance15153'], // vlc.instance777 is untracked!
+      lidIsClosed: true
+    });
+
+    assert.deepEqual(h.playerActions, ['brave.instance15153']);
+    assert.equal(h.gsettingsState['lid-close-ac-action'], "'suspend'");
+    assert.equal(h.gsettingsState['lid-close-battery-action'], "'suspend'");
+    assert.equal(fs.existsSync(h.stateFile), false);
+    // Lock failure did NOT abort restore, inhibitor release, or suspend
+    assert.equal(td.suspended, true);
+    const suspendStep = td.steps.find((s) => s.step === 'suspend');
+    assert.equal(suspendStep.ok, true);
+    assert.ok(h.notifications.some((n) => n.title.includes('Lock warning')));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('Refused suspend notifies user and leaves settings restored', async () => {
+  const h = makeFakeHarness({ dryRun: false, suspendRefused: true });
+  try {
+    await h.power.arm();
+    const td = await h.power.teardown({
+      reason: 'finish-and-sleep',
+      suspendRequested: true,
+      trackedPlayers: ['brave.instance15153'],
+      lidIsClosed: false
+    });
+    assert.equal(td.suspended, false);
+    assert.equal(td.suspendRefused, true);
+    assert.equal(h.gsettingsState['lid-close-ac-action'], "'suspend'");
+    assert.ok(h.notifications.some((n) => n.title.includes('Suspend refused')));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('parseListRecursively fixture check records all lid-close* keys', () => {
+  const { parseListRecursively } = require('../src/platform/linux/gsettings');
+  const parsed = parseListRecursively(GSETTINGS_FIXTURE);
+  assert.equal(parsed['lid-close-ac-action'], "'suspend'");
+  assert.equal(parsed['lid-close-battery-action'], "'suspend'");
+  assert.equal(parsed['lid-close-suspend-with-external-monitor'], 'false');
+});
+

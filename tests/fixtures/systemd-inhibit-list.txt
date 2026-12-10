@@ -1,0 +1,6 @@
+WHO             UID  USER  PID   COMM            WHAT                WHY   MODE
+ModemManager    0    root  1017  ModemManager    sleep               Mode… delay
+koket           1000 koket 14498 csd-power       handle-lid-switch   Mult… block
+koket           1000 koket 14498 csd-power       sleep               Cinn… delay
+koket           1000 koket 42424 closed-chord    sleep               List… block
+

@@ -1,0 +1,6 @@
+org.cinnamon.settings-daemon.plugins.power inhibit-lid-switch true
+org.cinnamon.settings-daemon.plugins.power lid-close-ac-action 'suspend'
+org.cinnamon.settings-daemon.plugins.power lid-close-battery-action 'suspend'
+org.cinnamon.settings-daemon.plugins.power lid-close-suspend-with-external-monitor false
+org.cinnamon.settings-daemon.plugins.power lock-on-suspend true
+
