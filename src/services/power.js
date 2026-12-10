@@ -153,10 +153,10 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
     stopWatchdog();
   }
 
-  async function handleProtectedLidClose({ lock = true, displayOff = true } = {}) {
+  async function handleProtectedLidClose({ lock = true, displayOff = true, awayMessage } = {}) {
     const results = {};
     if (lock) {
-      results.lock = await platform.screensaver.lock();
+      results.lock = await platform.screensaver.lock({ awayMessage });
       if (!results.lock.ok) {
         notify('Screen lock warning', 'Could not lock screen when lid closed.', 'critical');
       }
@@ -165,6 +165,13 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
       results.dpms = await platform.dpms.forceOff();
     }
     return results;
+  }
+
+  async function updateLockScreenStatus(awayMessage) {
+    if (typeof platform.screensaver.updateLockMessageIfActive !== 'function') {
+      return { ok: true, skipped: true };
+    }
+    return platform.screensaver.updateLockMessageIfActive(awayMessage);
   }
 
   async function reassertDisplayOffIfNeeded() {
@@ -250,7 +257,10 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
     const shouldLock = suspendRequested || (lidIsClosed && lockOnLidClose);
     if (shouldLock) {
       try {
-        const lockRes = await platform.screensaver.lock({ confirmTimeoutMs: 3000 });
+        const lockRes = await platform.screensaver.lock({
+          confirmTimeoutMs: 3000,
+          awayMessage: ''
+        });
         steps.push({ step: 'lock-screen', ...lockRes });
         if (!lockRes.ok || (!dryRun && !lockRes.confirmed)) {
           notify(
@@ -339,6 +349,7 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
     teardown,
     emergencyCleanup,
     handleProtectedLidClose,
+    updateLockScreenStatus,
     reassertDisplayOffIfNeeded,
     handleProtectedLidOpen,
     isArmed: () => activeArm
