@@ -10,7 +10,7 @@ const { EventEmitter } = require('node:events');
 const { createCommandRunner } = require('../src/platform/linux/exec');
 const { createGSettingsAdapter } = require('../src/platform/linux/gsettings');
 const { createInhibitorAdapter } = require('../src/platform/linux/inhibitor');
-const { createScreensaverAdapter } = require('../src/platform/linux/screensaver');
+const { createScreensaverAdapter, sanitizeAwayMessage } = require('../src/platform/linux/screensaver');
 const { createDpmsAdapter } = require('../src/platform/linux/dpms');
 const { createSuspendAdapter } = require('../src/platform/linux/suspend');
 const { createRecoveryManager } = require('../src/platform/linux/recovery');
@@ -309,5 +309,58 @@ test('parseListRecursively fixture check records all lid-close* keys', () => {
   assert.equal(parsed['lid-close-ac-action'], "'suspend'");
   assert.equal(parsed['lid-close-battery-action'], "'suspend'");
   assert.equal(parsed['lid-close-suspend-with-external-monitor'], 'false');
+});
+
+test('Screensaver sanitizes away-message for Pango and skips update when unlocked', async () => {
+  assert.equal(sanitizeAwayMessage('<b>Closed & Chord</b>'), 'b Closed Chord /b');
+
+  let active = false;
+  const lockCalls = [];
+  const runner = createCommandRunner({
+    dryRun: false,
+    execFileImpl: (cmd, args, _opts, cb) => {
+      if (cmd === 'cinnamon-screensaver-command' && args[0] === '--query') {
+        return cb(null, active ? 'The screensaver is active\n' : 'The screensaver is inactive\n', '');
+      }
+      if (cmd === 'cinnamon-screensaver-command' && args[0] === '--lock') {
+        lockCalls.push(args);
+        return cb(null, '', '');
+      }
+      return cb(null, '', '');
+    }
+  });
+
+  const ss = createScreensaverAdapter({ runner });
+  const skipped = await ss.updateLockMessageIfActive('Closed Chord: Audio paused');
+  assert.equal(skipped.skipped, true);
+  assert.equal(lockCalls.length, 0, 'must not lock an unlocked screen');
+
+  active = true;
+  await ss.updateLockMessageIfActive('Closed Chord: Audio paused');
+  assert.deepEqual(lockCalls[0], ['--lock', '--away-message', 'Closed Chord: Audio paused']);
+});
+
+test('Screensaver monitor emits active-changed on org.cinnamon.ScreenSaver signal', () => {
+  let stdoutStream;
+  const runner = createCommandRunner({
+    dryRun: true,
+    spawnImpl: () => {
+      const child = new EventEmitter();
+      const { PassThrough } = require('node:stream');
+      stdoutStream = new PassThrough();
+      child.stdout = stdoutStream;
+      child.stderr = new PassThrough();
+      child.kill = () => {};
+      return child;
+    }
+  });
+  const ss = createScreensaverAdapter({ runner });
+  const events = [];
+  ss.on('active-changed', (evt) => events.push(evt));
+  ss.startMonitor();
+  stdoutStream.write('/org/cinnamon/ScreenSaver: org.cinnamon.ScreenSaver.ActiveChanged (true,)\n');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].active, true);
+  ss.stopMonitor();
 });
 

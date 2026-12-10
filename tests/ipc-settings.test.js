@@ -36,6 +36,13 @@ test('Settings store clamps values, persists JSON, and toggles autostart file cl
     const initial = store.load();
     assert.equal(initial.autoActivate, true);
     assert.equal(initial.startAtLogin, false);
+    assert.equal(initial.lidClosedPauseTimeoutSec, 60);
+
+    // Check lidClosedPauseTimeoutSec validation rules: 0 disables, 1..14 -> 15, >600 -> 600
+    assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 0 }).lidClosedPauseTimeoutSec, 0);
+    assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 5 }).lidClosedPauseTimeoutSec, 15);
+    assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 900 }).lidClosedPauseTimeoutSec, 600);
+    assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 120 }).lidClosedPauseTimeoutSec, 120);
 
     const saved = store.save({
       idleTimeoutMinutes: 9999,
