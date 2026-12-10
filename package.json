@@ -1,0 +1,29 @@
+{
+  "name": "closed-chord",
+  "version": "1.0.0",
+  "description": "Keep music playing safely with the laptop lid closed on Linux Mint Cinnamon",
+  "main": "src/main/main.js",
+  "scripts": {
+    "dev": "env -u ELECTRON_RUN_AS_NODE electron .",
+    "start:live": "env -u ELECTRON_RUN_AS_NODE electron . --live",
+    "test": "node --test tests/*.test.js",
+    "doctor": "node scripts/doctor.js",
+    "recover": "node scripts/recover.js",
+    "dist": "electron-builder --linux deb"
+  },
+  "keywords": [
+    "linux-mint",
+    "cinnamon",
+    "mpris",
+    "upower",
+    "electron",
+    "audio"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  }
+}
