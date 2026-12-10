@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   autoActivate: true,
   playbackDebounceMs: 3000,
   idleTimeoutMinutes: 15,
+  lidClosedPauseTimeoutSec: 60,
   batteryWarningPct: 20,
   batteryCriticalPct: 10,
   tempOpenWarningC: 80,

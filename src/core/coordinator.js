@@ -1,7 +1,13 @@
 'use strict';
 
 const { EventEmitter } = require('node:events');
-const { STATES, END_TRIGGERS, createInitialState, transition } = require('./session');
+const {
+  STATES,
+  END_TRIGGERS,
+  getEffectiveLidClosedPauseMs,
+  createInitialState,
+  transition
+} = require('./session');
 
 /**
  * Coordinates the pure session state machine with media, lid, battery,
@@ -26,6 +32,7 @@ function createCoordinator({
   let sessionState = createInitialState(false);
   let debounceTimer = null;
   let idleTimeoutTimer = null;
+  let lidClosedPauseTimer = null;
   let safetySampleTimer = null;
   let dpmsReassertTimer = null;
   let uiTempTimer = null;
@@ -39,9 +46,22 @@ function createCoordinator({
       autoActivate: s.autoActivate,
       playbackDebounceMs: s.playbackDebounceMs,
       idleTimeoutMs: s.idleTimeoutMinutes * 60 * 1000,
+      lidClosedPauseTimeoutMs: (s.lidClosedPauseTimeoutSec ?? 60) * 1000,
       lockOnLidClose: s.lockOnLidClose,
       displayOffOnLidClose: s.displayOffOnLidClose
     };
+  }
+
+  function formatLockScreenStatus(status) {
+    const effectiveSec = Math.round(getEffectiveLidClosedPauseMs(getSessionConfig()) / 1000);
+    if (status === STATES.GRACE) {
+      return effectiveSec > 0
+        ? `Closed Chord: Audio paused - sleeping in ${effectiveSec}s`
+        : 'Closed Chord: Listening Mode active (paused)';
+    }
+    return effectiveSec > 0
+      ? `Closed Chord: Listening Mode active - pause audio to sleep in ${effectiveSec}s`
+      : 'Closed Chord: Listening Mode active';
   }
 
   function clearTimer(ref) {
@@ -64,8 +84,16 @@ function createCoordinator({
 
     const idleTimeoutMs = settings.idleTimeoutMinutes * 60 * 1000;
     const graceRemainingMs =
-      sessionState.status === STATES.GRACE && sessionState.graceStartedAt
+      sessionState.status === STATES.GRACE && sessionState.graceStartedAt !== null
         ? Math.max(0, idleTimeoutMs - (Date.now() - sessionState.graceStartedAt))
+        : null;
+    const lidClosedPauseEffectiveMs =
+      sessionState.status === STATES.GRACE && sessionState.lidClosedPauseStartedAt !== null
+        ? getEffectiveLidClosedPauseMs(getSessionConfig())
+        : null;
+    const lidClosedPauseRemainingMs =
+      lidClosedPauseEffectiveMs !== null && sessionState.lidClosedPauseStartedAt !== null
+        ? Math.max(0, lidClosedPauseEffectiveMs - (Date.now() - sessionState.lidClosedPauseStartedAt))
         : null;
 
     let statusLabel = sessionState.status;
@@ -86,6 +114,9 @@ function createCoordinator({
       graceStartedAt: sessionState.graceStartedAt,
       graceRemainingMs,
       idleTimeoutMs,
+      lidClosedPauseStartedAt: sessionState.lidClosedPauseStartedAt,
+      lidClosedPauseEffectiveMs,
+      lidClosedPauseRemainingMs,
       media,
       lid,
       battery,
@@ -207,6 +238,21 @@ function createCoordinator({
         break;
       }
 
+      case 'SCHEDULE_LID_CLOSED_PAUSE_TIMEOUT': {
+        lidClosedPauseTimer = clearTimer(lidClosedPauseTimer);
+        lidClosedPauseTimer = setTimeout(() => {
+          lidClosedPauseTimer = null;
+          dispatch({ type: 'LID_CLOSED_PAUSE_TIMEOUT_ELAPSED', now: Date.now() }).catch(() => {});
+        }, effect.delayMs);
+        if (typeof lidClosedPauseTimer.unref === 'function') lidClosedPauseTimer.unref();
+        break;
+      }
+
+      case 'CANCEL_LID_CLOSED_PAUSE_TIMEOUT': {
+        lidClosedPauseTimer = clearTimer(lidClosedPauseTimer);
+        break;
+      }
+
       case 'START_SAFETY_SAMPLING': {
         startSafetySampling();
         break;
@@ -255,8 +301,14 @@ function createCoordinator({
       case 'HANDLE_PROTECTED_LID_CLOSE': {
         await powerService.handleProtectedLidClose({
           lock: effect.lock,
-          displayOff: effect.displayOff
+          displayOff: effect.displayOff,
+          awayMessage: formatLockScreenStatus(sessionState.status)
         });
+        break;
+      }
+
+      case 'UPDATE_LOCK_SCREEN_STATUS': {
+        await powerService.updateLockScreenStatus(formatLockScreenStatus(effect.status));
         break;
       }
 
@@ -384,6 +436,18 @@ function createCoordinator({
         reason: END_TRIGGERS.CRITICAL_TEMPERATURE
       }).catch(() => {});
     });
+
+    if (typeof platform.screensaver?.on === 'function') {
+      platform.screensaver.on('active-changed', ({ active, justLockedByUs }) => {
+        if (
+          active &&
+          !justLockedByUs &&
+          (sessionState.status === STATES.LISTENING || sessionState.status === STATES.GRACE)
+        ) {
+          powerService.updateLockScreenStatus(formatLockScreenStatus(sessionState.status)).catch(() => {});
+        }
+      });
+    }
   }
 
   async function start() {
@@ -403,6 +467,7 @@ function createCoordinator({
     }
 
     wireListeners();
+    platform.screensaver?.startMonitor?.();
 
     const [mediaSnap, lidSnap] = await Promise.all([
       mediaService.start(),
@@ -446,6 +511,9 @@ function createCoordinator({
   function updateSettings(partial) {
     const updated = settingsStore.save(partial);
     emitSnapshot();
+    if (sessionState.status === STATES.GRACE) {
+      dispatch({ type: 'SETTINGS_UPDATED', now: Date.now() }).catch(() => {});
+    }
     // Re-evaluate auto-activate immediately if turned on while music is playing
     if (updated.autoActivate && sessionState.status === STATES.IDLE) {
       const snap = mediaService.getSnapshot();
@@ -463,6 +531,7 @@ function createCoordinator({
   async function shutdown() {
     debounceTimer = clearTimer(debounceTimer);
     idleTimeoutTimer = clearTimer(idleTimeoutTimer);
+    lidClosedPauseTimer = clearTimer(lidClosedPauseTimer);
     uiTempTimer = clearIntervalRef(uiTempTimer);
     stopSafetySampling();
     stopDisplayReassert();
@@ -485,6 +554,7 @@ function createCoordinator({
     batteryService.stop();
     lidService.stop();
     mediaService.stop();
+    platform.screensaver?.stopMonitor?.();
   }
 
   return {

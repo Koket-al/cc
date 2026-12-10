@@ -12,6 +12,21 @@ function clampNumber(value, min, max, fallback) {
   return Math.min(max, Math.max(min, num));
 }
 
+function normalizeLidClosedPauseTimeoutSec(value) {
+  if (value === undefined || value === null || value === '') {
+    return DEFAULT_SETTINGS.lidClosedPauseTimeoutSec;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    return DEFAULT_SETTINGS.lidClosedPauseTimeoutSec;
+  }
+  const rounded = Math.round(num);
+  if (rounded <= 0) {
+    return 0;
+  }
+  return Math.min(600, Math.max(15, rounded));
+}
+
 /**
  * Validate and normalize partial or loaded settings onto `DEFAULT_SETTINGS`.
  * @param {Record<string, any>} raw
@@ -49,6 +64,7 @@ function normalizeSettings(raw = {}) {
     autoActivate: src.autoActivate !== undefined ? Boolean(src.autoActivate) : DEFAULT_SETTINGS.autoActivate,
     playbackDebounceMs: clampNumber(src.playbackDebounceMs, 500, 15000, DEFAULT_SETTINGS.playbackDebounceMs),
     idleTimeoutMinutes: clampNumber(src.idleTimeoutMinutes, 1, 240, DEFAULT_SETTINGS.idleTimeoutMinutes),
+    lidClosedPauseTimeoutSec: normalizeLidClosedPauseTimeoutSec(src.lidClosedPauseTimeoutSec),
     batteryWarningPct,
     batteryCriticalPct,
     tempOpenWarningC,

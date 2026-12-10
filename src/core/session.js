@@ -14,12 +14,30 @@ const END_TRIGGERS = Object.freeze({
   CRITICAL_BATTERY: 'critical-battery',
   CRITICAL_TEMPERATURE: 'critical-temperature',
   IDLE_TIMEOUT: 'idle-timeout',
+  LID_CLOSED_PAUSE_TIMEOUT: 'lid-closed-pause-timeout',
   MANUAL_STOP: 'manual-stop',
   QUIT: 'quit'
 });
 
 function uniqueStrings(list) {
   return [...new Set((Array.isArray(list) ? list : []).filter((s) => typeof s === 'string' && s.length > 0))];
+}
+
+/**
+ * Compute the effective lid-closed pause timeout in ms.
+ * Returns 0 when disabled (`lidClosedPauseTimeoutMs === 0`), otherwise the
+ * smaller of `lidClosedPauseTimeoutMs` and `idleTimeoutMs`.
+ *
+ * @param {{ idleTimeoutMs?: number, lidClosedPauseTimeoutMs?: number }} config
+ * @returns {number}
+ */
+function getEffectiveLidClosedPauseMs(config = {}) {
+  const idleTimeoutMs = config.idleTimeoutMs ?? 15 * 60 * 1000;
+  const pauseMs = config.lidClosedPauseTimeoutMs ?? 60 * 1000;
+  if (pauseMs <= 0) {
+    return 0;
+  }
+  return Math.min(pauseMs, idleTimeoutMs);
 }
 
 /**
@@ -34,9 +52,38 @@ function createInitialState(lidIsClosed = false) {
     trackedPlayers: [],
     debounceStartedAt: null,
     graceStartedAt: null,
+    lidClosedPauseStartedAt: null,
     lidIsClosed: Boolean(lidIsClosed),
     finishReason: null,
     suspendRequested: false
+  };
+}
+
+function enterGrace(state, now, config, extraEffects = []) {
+  const idleTimeoutMs = config.idleTimeoutMs ?? 15 * 60 * 1000;
+  const effectivePauseMs = getEffectiveLidClosedPauseMs(config);
+  const startLidPause = Boolean(state.lidIsClosed && effectivePauseMs > 0);
+  const effects = [
+    ...extraEffects,
+    { type: 'SCHEDULE_IDLE_TIMEOUT', delayMs: idleTimeoutMs }
+  ];
+  if (startLidPause) {
+    effects.push({
+      type: 'SCHEDULE_LID_CLOSED_PAUSE_TIMEOUT',
+      delayMs: effectivePauseMs
+    });
+  }
+  if (state.lidIsClosed) {
+    effects.push({ type: 'UPDATE_LOCK_SCREEN_STATUS', status: STATES.GRACE });
+  }
+  return {
+    state: {
+      ...state,
+      status: STATES.GRACE,
+      graceStartedAt: now,
+      lidClosedPauseStartedAt: startLidPause ? now : null
+    },
+    effects
   };
 }
 
@@ -49,6 +96,7 @@ function transitionToFinishing(state, reason, forceSuspend = false) {
   const effects = [
     { type: 'CANCEL_DEBOUNCE' },
     { type: 'CANCEL_IDLE_TIMEOUT' },
+    { type: 'CANCEL_LID_CLOSED_PAUSE_TIMEOUT' },
     { type: 'STOP_SAFETY_SAMPLING' },
     { type: 'STOP_DISPLAY_REASSERT' },
     {
@@ -66,6 +114,7 @@ function transitionToFinishing(state, reason, forceSuspend = false) {
       protected: false,
       debounceStartedAt: null,
       graceStartedAt: null,
+      lidClosedPauseStartedAt: null,
       finishReason: reason,
       suspendRequested: shouldSuspend
     },
@@ -83,6 +132,7 @@ function transitionToFinishing(state, reason, forceSuspend = false) {
  *   autoActivate?: boolean,
  *   playbackDebounceMs?: number,
  *   idleTimeoutMs?: number,
+ *   lidClosedPauseTimeoutMs?: number,
  *   lockOnLidClose?: boolean,
  *   displayOffOnLidClose?: boolean
  * }} [config]
@@ -90,7 +140,6 @@ function transitionToFinishing(state, reason, forceSuspend = false) {
 function transition(state, event, config = {}) {
   const autoActivate = config.autoActivate !== false;
   const playbackDebounceMs = config.playbackDebounceMs ?? 3000;
-  const idleTimeoutMs = config.idleTimeoutMs ?? 15 * 60 * 1000;
   const lockOnLidClose = config.lockOnLidClose !== false;
   const displayOffOnLidClose = config.displayOffOnLidClose !== false;
   const now = typeof event.now === 'number' ? event.now : Date.now();
@@ -100,7 +149,8 @@ function transition(state, event, config = {}) {
       const playingIds = uniqueStrings(event.playingPlayerIds);
 
       if (state.status === STATES.IDLE) {
-        if (!autoActivate || playingIds.length === 0) {
+        // Never start/arm Listening Mode while the lid is already closed
+        if (!autoActivate || state.lidIsClosed || playingIds.length === 0) {
           if (state.debounceStartedAt !== null) {
             return {
               state: { ...state, debounceStartedAt: null },
@@ -156,26 +206,27 @@ function transition(state, event, config = {}) {
             effects: []
           };
         }
-        return {
-          state: {
-            ...state,
-            status: STATES.GRACE,
-            graceStartedAt: now
-          },
-          effects: [{ type: 'SCHEDULE_IDLE_TIMEOUT', delayMs: idleTimeoutMs }]
-        };
+        return enterGrace(state, now, config);
       }
 
       if (state.status === STATES.GRACE) {
         if (playingIds.length > 0) {
+          const effects = [
+            { type: 'CANCEL_IDLE_TIMEOUT' },
+            { type: 'CANCEL_LID_CLOSED_PAUSE_TIMEOUT' }
+          ];
+          if (state.lidIsClosed) {
+            effects.push({ type: 'UPDATE_LOCK_SCREEN_STATUS', status: STATES.LISTENING });
+          }
           return {
             state: {
               ...state,
               status: STATES.LISTENING,
               graceStartedAt: null,
+              lidClosedPauseStartedAt: null,
               trackedPlayers: uniqueStrings([...state.trackedPlayers, ...playingIds])
             },
-            effects: [{ type: 'CANCEL_IDLE_TIMEOUT' }]
+            effects
           };
         }
         return { state, effects: [] };
@@ -185,7 +236,7 @@ function transition(state, event, config = {}) {
     }
 
     case 'DEBOUNCE_ELAPSED': {
-      if (state.status !== STATES.IDLE || !autoActivate) {
+      if (state.status !== STATES.IDLE || !autoActivate || state.lidIsClosed) {
         return { state, effects: [] };
       }
       const playingIds = uniqueStrings(event.playingPlayerIds);
@@ -236,34 +287,39 @@ function transition(state, event, config = {}) {
       const playingIds = uniqueStrings(event.playingPlayerIds);
       const tracked = uniqueStrings([...state.trackedPlayers, ...playingIds]);
       const anyPlaying = playingIds.length > 0;
-      const nextStatus = anyPlaying ? STATES.LISTENING : STATES.GRACE;
 
-      const effects = [{ type: 'START_SAFETY_SAMPLING' }];
-      if (!anyPlaying) {
-        effects.push({ type: 'SCHEDULE_IDLE_TIMEOUT', delayMs: idleTimeoutMs });
-      }
+      const baseEffects = [{ type: 'START_SAFETY_SAMPLING' }];
       if (state.lidIsClosed) {
-        effects.push({
+        baseEffects.push({
           type: 'HANDLE_PROTECTED_LID_CLOSE',
           lock: lockOnLidClose,
           displayOff: displayOffOnLidClose
         });
         if (displayOffOnLidClose) {
-          effects.push({ type: 'START_DISPLAY_REASSERT' });
+          baseEffects.push({ type: 'START_DISPLAY_REASSERT' });
         }
       }
 
-      return {
-        state: {
-          ...state,
-          status: nextStatus,
-          protected: true,
-          armFailureReason: null,
-          trackedPlayers: tracked,
-          graceStartedAt: anyPlaying ? null : now
-        },
-        effects
+      const armedBase = {
+        ...state,
+        protected: true,
+        armFailureReason: null,
+        trackedPlayers: tracked
       };
+
+      if (anyPlaying) {
+        return {
+          state: {
+            ...armedBase,
+            status: STATES.LISTENING,
+            graceStartedAt: null,
+            lidClosedPauseStartedAt: null
+          },
+          effects: baseEffects
+        };
+      }
+
+      return enterGrace(armedBase, now, config, baseEffects);
     }
 
     case 'ARM_FAILED': {
@@ -285,6 +341,17 @@ function transition(state, event, config = {}) {
         return { state, effects: [] };
       }
       return transitionToFinishing(state, END_TRIGGERS.IDLE_TIMEOUT, false);
+    }
+
+    case 'LID_CLOSED_PAUSE_TIMEOUT_ELAPSED': {
+      if (
+        state.status !== STATES.GRACE ||
+        !state.lidIsClosed ||
+        getEffectiveLidClosedPauseMs(config) <= 0
+      ) {
+        return { state, effects: [] };
+      }
+      return transitionToFinishing(state, END_TRIGGERS.LID_CLOSED_PAUSE_TIMEOUT, true);
     }
 
     case 'END_TRIGGER': {
@@ -325,7 +392,7 @@ function transition(state, event, config = {}) {
     case 'LID_CHANGED': {
       const nextClosed = Boolean(event.lidIsClosed);
       const changed = nextClosed !== state.lidIsClosed;
-      const nextState = { ...state, lidIsClosed: nextClosed };
+      let nextState = { ...state, lidIsClosed: nextClosed };
 
       if (!changed) {
         return { state: nextState, effects: [] };
@@ -343,18 +410,54 @@ function transition(state, event, config = {}) {
           if (displayOffOnLidClose) {
             effects.push({ type: 'START_DISPLAY_REASSERT' });
           }
+          const effectivePauseMs = getEffectiveLidClosedPauseMs(config);
+          if (state.status === STATES.GRACE && effectivePauseMs > 0) {
+            nextState = { ...nextState, lidClosedPauseStartedAt: now };
+            effects.push({
+              type: 'SCHEDULE_LID_CLOSED_PAUSE_TIMEOUT',
+              delayMs: effectivePauseMs
+            });
+          }
           return { state: nextState, effects };
         }
-        return {
-          state: nextState,
-          effects: [
-            { type: 'STOP_DISPLAY_REASSERT' },
-            { type: 'HANDLE_PROTECTED_LID_OPEN' }
-          ]
-        };
+
+        const effects = [
+          { type: 'STOP_DISPLAY_REASSERT' },
+          { type: 'HANDLE_PROTECTED_LID_OPEN' }
+        ];
+        if (state.status === STATES.GRACE && state.lidClosedPauseStartedAt !== null) {
+          nextState = { ...nextState, lidClosedPauseStartedAt: null };
+          effects.push({ type: 'CANCEL_LID_CLOSED_PAUSE_TIMEOUT' });
+        }
+        return { state: nextState, effects };
       }
 
       return { state: nextState, effects: [] };
+    }
+
+    case 'SETTINGS_UPDATED': {
+      if (state.status !== STATES.GRACE || !state.lidIsClosed) {
+        return { state, effects: [] };
+      }
+      const effectivePauseMs = getEffectiveLidClosedPauseMs(config);
+      if (effectivePauseMs <= 0) {
+        if (state.lidClosedPauseStartedAt === null) {
+          return { state, effects: [] };
+        }
+        return {
+          state: { ...state, lidClosedPauseStartedAt: null },
+          effects: [{ type: 'CANCEL_LID_CLOSED_PAUSE_TIMEOUT' }]
+        };
+      }
+      const startedAt = state.lidClosedPauseStartedAt ?? now;
+      const remainingMs = Math.max(0, effectivePauseMs - (now - startedAt));
+      return {
+        state: { ...state, lidClosedPauseStartedAt: startedAt },
+        effects: [
+          { type: 'CANCEL_LID_CLOSED_PAUSE_TIMEOUT' },
+          { type: 'SCHEDULE_LID_CLOSED_PAUSE_TIMEOUT', delayMs: remainingMs }
+        ]
+      };
     }
 
     case 'PREPARE_FOR_SLEEP': {
@@ -370,11 +473,13 @@ function transition(state, event, config = {}) {
               status: STATES.SUSPENDING,
               protected: false,
               debounceStartedAt: null,
-              graceStartedAt: null
+              graceStartedAt: null,
+              lidClosedPauseStartedAt: null
             },
             effects: [
               { type: 'CANCEL_DEBOUNCE' },
               { type: 'CANCEL_IDLE_TIMEOUT' },
+              { type: 'CANCEL_LID_CLOSED_PAUSE_TIMEOUT' },
               { type: 'STOP_SAFETY_SAMPLING' },
               { type: 'STOP_DISPLAY_REASSERT' },
               { type: 'EMERGENCY_RESTORE_FOR_SLEEP' }
@@ -397,6 +502,7 @@ function transition(state, event, config = {}) {
         effects: [
           { type: 'CANCEL_DEBOUNCE' },
           { type: 'CANCEL_IDLE_TIMEOUT' },
+          { type: 'CANCEL_LID_CLOSED_PAUSE_TIMEOUT' },
           { type: 'STOP_SAFETY_SAMPLING' },
           { type: 'STOP_DISPLAY_REASSERT' },
           { type: 'POST_RESUME_RECOVER_AND_REFRESH' }
@@ -412,7 +518,7 @@ function transition(state, event, config = {}) {
 module.exports = {
   STATES,
   END_TRIGGERS,
+  getEffectiveLidClosedPauseMs,
   createInitialState,
   transition
 };
-
