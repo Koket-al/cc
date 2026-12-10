@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';"
+  >
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Closed Chord</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="../../assets/icons/closed-chord.png" alt="Closed Chord icon" width="28" height="28">
+        <div>
+          <h1 class="brand-title">Closed Chord</h1>
+          <p class="brand-sub">Lid-closed audio guard</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="nav-status-btn" class="tab-btn active" type="button" aria-pressed="true">Status</button>
+        <button id="nav-settings-btn" class="tab-btn" type="button" aria-pressed="false">Settings</button>
+      </div>
+    </header>
+
+    <div id="dry-run-banner" class="banner banner-dryrun hidden" role="status">
+      <strong>DRY RUN MODE</strong> — Mutating system commands are blocked and logged. Closing the lid will still follow Cinnamon defaults.
+    </div>
+
+    <div id="error-banner" class="banner banner-danger hidden" role="alert"></div>
+    <div id="degraded-banner" class="banner banner-warn hidden" role="status"></div>
+    <div id="notice-toast" class="banner banner-info hidden" role="status"></div>
+
+    <main id="view-status" class="view">
+      <section class="card status-card">
+        <div class="status-header">
+          <span class="label">Listening Mode</span>
+          <span id="lid-badge" class="pill pill-muted">Lid open</span>
+        </div>
+        <div class="status-row">
+          <span id="state-dot" class="state-dot state-idle" aria-hidden="true"></span>
+          <strong id="state-label" class="state-label">Idle</strong>
+        </div>
+        <p id="grace-countdown" class="grace-countdown hidden"></p>
+        <div id="active-controls" class="inline-actions hidden">
+          <button id="stop-listening-btn" class="btn btn-secondary" type="button">Stop Listening Mode</button>
+        </div>
+      </section>
+
+      <section class="card media-card">
+        <div class="card-header">
+          <span class="label">Detected Player</span>
+          <span id="player-badge" class="pill pill-muted">None</span>
+        </div>
+        <div id="media-title" class="media-title">No active audio player</div>
+        <div id="media-artist" class="media-artist">Play music in Brave, Spotify, Rhythmbox, or VLC</div>
+      </section>
+
+      <section class="telemetry-grid">
+        <div class="card metric-card">
+          <span class="label">Battery &amp; Power</span>
+          <div id="battery-value" class="metric-value">--</div>
+          <div id="battery-sub" class="metric-sub">Checking UPower…</div>
+        </div>
+        <div class="card metric-card">
+          <span class="label">CPU Temperature</span>
+          <div id="temp-value" class="metric-value">--</div>
+          <div id="temp-sub" class="metric-sub">Checking sensor…</div>
+        </div>
+      </section>
+
+      <section class="sleep-zone">
+        <button id="finish-sleep-btn" class="btn btn-sleep" type="button">
+          <svg class="moon-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path fill="currentColor" d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 1 0 9.79 9.79z"/>
+          </svg>
+          <span>Finish &amp; Sleep</span>
+        </button>
+
+        <div id="confirm-sleep-box" class="confirm-box hidden" role="group" aria-label="Confirm Finish and Sleep">
+          <p class="confirm-text">Stop tracked music, restore lid settings, lock screen, and sleep?</p>
+          <div class="confirm-actions">
+            <button id="confirm-sleep-yes" class="btn btn-sleep-confirm" type="button">Confirm sleep</button>
+            <button id="confirm-sleep-cancel" class="btn btn-secondary" type="button">Cancel</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section id="view-settings" class="view hidden" aria-label="Settings">
+      <form id="settings-form" class="card settings-form">
+        <div class="setting-row">
+          <div>
+            <label class="setting-label" for="set-auto-activate">Auto-activate on playback</label>
+            <p class="setting-help">Arm protection after 3 seconds of continuous audio</p>
+          </div>
+          <input id="set-auto-activate" type="checkbox">
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <label class="setting-label" for="set-idle-timeout">Idle timeout (minutes)</label>
+            <p class="setting-help">End session if no tracked player plays within window</p>
+          </div>
+          <input id="set-idle-timeout" class="num-input" type="number" min="1" max="240" step="1">
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <label class="setting-label" for="set-lock-lid">Lock on lid close</label>
+            <p class="setting-help">Run cinnamon-screensaver lock when lid closes</p>
+          </div>
+          <input id="set-lock-lid" type="checkbox">
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <label class="setting-label" for="set-display-off">Turn display off on lid close</label>
+            <p class="setting-help">Force DPMS off and re-assert while lid stays closed</p>
+          </div>
+          <input id="set-display-off" type="checkbox">
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">Battery thresholds (on battery power only)</span>
+          <div class="two-col">
+            <label class="sub-field">Warn (%)
+              <input id="set-bat-warn" class="num-input" type="number" min="5" max="80">
+            </label>
+            <label class="sub-field">Critical (%)
+              <input id="set-bat-crit" class="num-input" type="number" min="2" max="50">
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <span class="setting-label">CPU temperature thresholds (°C)</span>
+          <div class="two-col">
+            <label class="sub-field">Open Warn
+              <input id="set-temp-open-warn" class="num-input" type="number" min="50" max="100">
+            </label>
+            <label class="sub-field">Open Crit
+              <input id="set-temp-open-crit" class="num-input" type="number" min="55" max="105">
+            </label>
+            <label class="sub-field">Closed Warn
+              <input id="set-temp-closed-warn" class="num-input" type="number" min="45" max="95">
+            </label>
+            <label class="sub-field">Closed Crit
+              <input id="set-temp-closed-crit" class="num-input" type="number" min="50" max="100">
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <label class="setting-label" for="set-shortcut">Finish &amp; Sleep global shortcut</label>
+          <input id="set-shortcut" class="text-input" type="text" placeholder="Off (e.g. Super+Shift+S)">
+        </div>
+
+        <div class="setting-group">
+          <label class="setting-label" for="set-ignored">Ignored players (comma-separated)</label>
+          <input id="set-ignored" class="text-input" type="text" placeholder="e.g. firefox, vlc">
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <label class="setting-label" for="set-start-login">Start at login</label>
+            <p class="setting-help">Writes ~/.config/autostart/closed-chord.desktop</p>
+          </div>
+          <input id="set-start-login" type="checkbox">
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <span class="setting-label">Execution Mode</span>
+            <p class="setting-help">Controlled by launch flag (--live required for live mode)</p>
+          </div>
+          <span id="set-dryrun-pill" class="pill pill-warn">DRY RUN</span>
+        </div>
+
+        <div class="settings-footer">
+          <span id="settings-saved-msg" class="saved-msg"></span>
+          <button class="btn btn-primary" type="submit">Save Settings</button>
+        </div>
+      </form>
+    </section>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>
+
