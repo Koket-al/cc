@@ -41,6 +41,7 @@ function writeJsonAtomic(filePath, data) {
  */
 function createRecoveryManager({
   gsettings,
+  powerprofile,
   upower,
   screensaver,
   suspend,
@@ -61,16 +62,17 @@ function createRecoveryManager({
 
   /**
    * Persist original GSettings values BEFORE any mutation.
-   * @param {{ keys: Record<string, string>, modifiedKeys: string[], pid?: number }} payload
+   * @param {{ keys: Record<string, string>, modifiedKeys: string[], originalPowerProfile?: string|null, pid?: number }} payload
    */
-  function saveOriginals({ keys, modifiedKeys, pid = process.pid }) {
+  function saveOriginals({ keys, modifiedKeys, originalPowerProfile = null, pid = process.pid }) {
     const record = {
       version: 1,
       pid,
       timestamp: new Date().toISOString(),
       schema: gsettings.schema,
       keys: { ...keys },
-      modifiedKeys: [...modifiedKeys]
+      modifiedKeys: [...modifiedKeys],
+      originalPowerProfile: originalPowerProfile || null
     };
     writeJsonAtomic(stateFile, record);
     logger?.info('Persisted original GSettings before mutation', {
@@ -78,6 +80,27 @@ function createRecoveryManager({
       modifiedKeys
     });
     return record;
+  }
+
+  /**
+   * Update the persisted original power profile atomically while recovery state is active.
+   * @param {string|null} originalPowerProfile
+   */
+  function setOriginalPowerProfile(originalPowerProfile) {
+    if (!hasPendingRecovery()) {
+      return null;
+    }
+    const record = readOriginals();
+    const updated = {
+      ...record,
+      originalPowerProfile: originalPowerProfile || null
+    };
+    writeJsonAtomic(stateFile, updated);
+    logger?.info('Updated persisted original power profile', {
+      stateFile,
+      originalPowerProfile: updated.originalPowerProfile
+    });
+    return updated;
   }
 
   /**
@@ -138,6 +161,24 @@ function createRecoveryManager({
       return { needed: true, ok: false, restoredKeys, error: msg };
     }
 
+    // Restore original desktop power profile if we changed it during lid-close
+    if (record.originalPowerProfile && powerprofile) {
+      try {
+        const profRes = await powerprofile.setProfile(record.originalPowerProfile);
+        restoredKeys.push({
+          key: 'power-profile',
+          value: record.originalPowerProfile,
+          ok: Boolean(profRes.ok),
+          dryRun: Boolean(profRes.dryRun)
+        });
+      } catch (err) {
+        logger?.warn('Failed to restore original power profile', {
+          profile: record.originalPowerProfile,
+          error: err.message
+        });
+      }
+    }
+
     // Delete file ONLY after verified restore (unless dry-run left real keys unmutated)
     if (!opts.dryRun) {
       try {
@@ -192,6 +233,7 @@ function createRecoveryManager({
     hasPendingRecovery,
     readOriginals,
     saveOriginals,
+    setOriginalPowerProfile,
     restoreAndVerify,
     discardStateFile
   };
