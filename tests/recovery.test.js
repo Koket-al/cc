@@ -8,6 +8,7 @@ const path = require('node:path');
 
 const { createCommandRunner } = require('../src/platform/linux/exec');
 const { createGSettingsAdapter } = require('../src/platform/linux/gsettings');
+const { createPowerProfileAdapter } = require('../src/platform/linux/powerprofile');
 const { createScreensaverAdapter } = require('../src/platform/linux/screensaver');
 const { createSuspendAdapter } = require('../src/platform/linux/suspend');
 const { createRecoveryManager } = require('../src/platform/linux/recovery');
@@ -79,6 +80,7 @@ test('Crash recovery on next launch restores settings AND locks+suspends if lid 
     'lid-close-ac-action': "'nothing'",
     'lid-close-battery-action': "'nothing'"
   };
+  let powerProfileState = 'power-saver';
   const calls = [];
 
   const runner = createCommandRunner({
@@ -92,6 +94,10 @@ test('Crash recovery on next launch restores settings AND locks+suspends if lid 
           gsettingsState[key] = val;
           return cb(null, '', '');
         }
+      }
+      if (cmd === 'powerprofilesctl' && args[0] === 'set') {
+        powerProfileState = args[1];
+        return cb(null, '', '');
       }
       if (cmd === 'cinnamon-screensaver-command' && args[0] === '--query') {
         return cb(null, 'The screensaver is active\n', '');
@@ -113,7 +119,8 @@ test('Crash recovery on next launch restores settings AND locks+suspends if lid 
           'lid-close-ac-action': "'suspend'",
           'lid-close-battery-action': "'suspend'"
         },
-        modifiedKeys: ['lid-close-ac-action', 'lid-close-battery-action']
+        modifiedKeys: ['lid-close-ac-action', 'lid-close-battery-action'],
+        originalPowerProfile: 'balanced'
       }),
       'utf8'
     );
@@ -121,6 +128,7 @@ test('Crash recovery on next launch restores settings AND locks+suspends if lid 
     const gsettings = createGSettingsAdapter({ runner });
     const recovery = createRecoveryManager({
       gsettings,
+      powerprofile: createPowerProfileAdapter({ runner }),
       upower: { readSnapshot: async () => ({ lidIsClosed: true }) },
       screensaver: createScreensaverAdapter({ runner }),
       suspend: createSuspendAdapter({ runner }),
@@ -134,6 +142,7 @@ test('Crash recovery on next launch restores settings AND locks+suspends if lid 
     assert.equal(res.ok, true);
     assert.equal(gsettingsState['lid-close-ac-action'], "'suspend'");
     assert.equal(gsettingsState['lid-close-battery-action'], "'suspend'");
+    assert.equal(powerProfileState, 'balanced');
     assert.equal(fs.existsSync(stateFile), false);
     assert.ok(calls.some((c) => c === 'cinnamon-screensaver-command --lock'));
     assert.ok(calls.some((c) => c === 'systemctl suspend'));

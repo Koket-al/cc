@@ -39,6 +39,7 @@ test('Settings store clamps values, persists JSON, and toggles autostart file cl
     assert.equal(initial.idleTimeoutMinutes, 20);
     assert.equal(initial.lidClosedPauseTimeoutSec, 1200);
     assert.equal(initial.lidClosedPauseAction, 'shutdown');
+    assert.equal(initial.powerSaverOnLidClose, true);
 
     // Check lidClosedPauseTimeoutSec & lidClosedPauseAction validation rules
     assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 0 }).lidClosedPauseTimeoutSec, 0);
@@ -47,6 +48,7 @@ test('Settings store clamps values, persists JSON, and toggles autostart file cl
     assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 1200 }).lidClosedPauseTimeoutSec, 1200);
     assert.equal(normalizeSettings({ lidClosedPauseAction: 'suspend' }).lidClosedPauseAction, 'suspend');
     assert.equal(normalizeSettings({ lidClosedPauseAction: 'bogus' }).lidClosedPauseAction, 'shutdown');
+    assert.equal(normalizeSettings({ powerSaverOnLidClose: false }).powerSaverOnLidClose, false);
 
     const saved = store.save({
       idleTimeoutMinutes: 9999,
