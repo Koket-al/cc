@@ -307,6 +307,17 @@ async function startApplication() {
   });
 
   coordinator.on('state', (snapshot) => {
+    const lidClosed = Boolean(snapshot.lid?.lidIsClosed);
+    if (
+      lidClosed &&
+      (snapshot.status === 'Arming' || snapshot.status === 'Listening' || snapshot.status === 'Grace')
+    ) {
+      if (windowManager.getWindow()) {
+        logger.info('Destroying main window while lid is closed to save battery and memory');
+        windowManager.destroy();
+      }
+      return;
+    }
     if (windowManager.getWindow()) {
       windowManager.sendState(snapshot);
     }
