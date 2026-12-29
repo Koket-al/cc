@@ -31,7 +31,9 @@
   const tempSub = document.getElementById('temp-sub');
 
   const finishSleepBtn = document.getElementById('finish-sleep-btn');
+  const finishBtnLabel = document.getElementById('finish-btn-label');
   const confirmSleepBox = document.getElementById('confirm-sleep-box');
+  const confirmSleepText = document.getElementById('confirm-sleep-text');
   const confirmSleepYes = document.getElementById('confirm-sleep-yes');
   const confirmSleepCancel = document.getElementById('confirm-sleep-cancel');
 
@@ -85,7 +87,9 @@
             1000
         )
       );
-      graceCountdown.textContent = `No playback, sleeping in ${remainingSec} s`;
+      const verb = latestSnapshot.lidClosedPauseAction === 'suspend' ? 'sleeping' : 'shutting down';
+      const formatted = remainingSec >= 60 ? formatDuration(remainingSec * 1000) : `${remainingSec} s`;
+      graceCountdown.textContent = `No playback, ${verb} in ${formatted}`;
       graceCountdown.classList.remove('hidden');
     } else if (latestSnapshot.graceStartedAt !== null) {
       const remaining = Math.max(
@@ -149,6 +153,13 @@
       snap.status === 'Arming' || snap.status === 'Listening' || snap.status === 'Grace';
     activeControls.classList.toggle('hidden', !canStop);
 
+    const isShutdown = snap.lidClosedPauseAction !== 'suspend';
+    finishBtnLabel.textContent = isShutdown ? 'Finish & Shut Down' : 'Finish & Sleep';
+    confirmSleepText.textContent = isShutdown
+      ? 'Stop tracked music, restore lid settings, lock screen, and shut down?'
+      : 'Stop tracked music, restore lid settings, lock screen, and sleep?';
+    confirmSleepYes.textContent = isShutdown ? 'Confirm shut down' : 'Confirm sleep';
+
     updateGraceTicker();
 
     // Media info (strictly textContent for untrusted web metadata)
@@ -191,6 +202,7 @@
     document.getElementById('set-auto-activate').checked = Boolean(settings.autoActivate);
     document.getElementById('set-idle-timeout').value = settings.idleTimeoutMinutes;
     document.getElementById('set-lid-pause-timeout').value = settings.lidClosedPauseTimeoutSec;
+    document.getElementById('set-lid-pause-action').value = settings.lidClosedPauseAction || 'shutdown';
     document.getElementById('set-lock-lid').checked = Boolean(settings.lockOnLidClose);
     document.getElementById('set-display-off').checked = Boolean(settings.displayOffOnLidClose);
     document.getElementById('set-bat-warn').value = settings.batteryWarningPct;
@@ -242,6 +254,7 @@
       autoActivate: document.getElementById('set-auto-activate').checked,
       idleTimeoutMinutes: Number(document.getElementById('set-idle-timeout').value),
       lidClosedPauseTimeoutSec: Number(document.getElementById('set-lid-pause-timeout').value),
+      lidClosedPauseAction: document.getElementById('set-lid-pause-action').value,
       lockOnLidClose: document.getElementById('set-lock-lid').checked,
       displayOffOnLidClose: document.getElementById('set-display-off').checked,
       batteryWarningPct: Number(document.getElementById('set-bat-warn').value),

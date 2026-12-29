@@ -31,6 +31,7 @@ const { createShortcutManager } = require('./shortcuts');
 
 const cliArgs = new Set(process.argv.slice(1));
 const isRecoverCli = cliArgs.has('--recover');
+const debugLogging = cliArgs.has('--debug') || process.env.CLOSED_CHORD_DEBUG === '1';
 // Invariant 12: Dry-run is the default unless --live is explicitly passed
 const dryRun = cliArgs.has('--dry-run') || (!cliArgs.has('--live') && process.env.CLOSED_CHORD_LIVE !== '1');
 const startHidden = cliArgs.has('--hidden');
@@ -119,10 +120,14 @@ if (isRecoverCli) {
 async function startApplication() {
   app.setName(APP_NAME);
   app.setAppUserModelId(APP_ID);
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-gpu-compositing');
+  app.commandLine.appendSwitch('renderer-process-limit', '1');
+  app.commandLine.appendSwitch('js-flags', '--max-old-space-size=64');
 
   const statePaths = resolveStatePaths();
   const logger = createLogger({
-    level: 'debug',
+    level: debugLogging ? 'debug' : 'info',
     logsDir: statePaths.logsDir,
     writeToFile: true,
     echoToConsole: process.env.CLOSED_CHORD_CONSOLE_LOG === '1'
@@ -218,14 +223,17 @@ async function startApplication() {
       await coordinator.finishAndSleep();
       return;
     }
+    const isShutdown = snap.lidClosedPauseAction !== 'suspend';
     const parentWin = windowManager?.getWindow();
     const res = await dialog.showMessageBox(parentWin || undefined, {
       type: 'question',
-      buttons: ['Finish & Sleep', 'Cancel'],
+      buttons: [isShutdown ? 'Finish & Shut Down' : 'Finish & Sleep', 'Cancel'],
       defaultId: 1,
       cancelId: 1,
-      title: `${APP_NAME} — Confirm Sleep`,
-      message: 'Stop music, restore lid settings, lock the screen, and put the laptop to sleep?'
+      title: `${APP_NAME} — ${isShutdown ? 'Confirm Shut Down' : 'Confirm Sleep'}`,
+      message: isShutdown
+        ? 'Stop music, restore lid settings, lock the screen, and shut down the laptop?'
+        : 'Stop music, restore lid settings, lock the screen, and put the laptop to sleep?'
     });
     if (res.response === 0) {
       await coordinator.finishAndSleep();
@@ -299,7 +307,9 @@ async function startApplication() {
   });
 
   coordinator.on('state', (snapshot) => {
-    windowManager.sendState(snapshot);
+    if (windowManager.getWindow()) {
+      windowManager.sendState(snapshot);
+    }
     trayManager.update(snapshot);
   });
 

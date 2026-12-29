@@ -28,6 +28,7 @@ function createTrayManager({
 
   let tray = null;
   let currentVariant = 'idle';
+  let lastTrayKey = '';
 
   function pickIconVariant(snap) {
     if (snap.armFailureReason) return 'error';
@@ -45,7 +46,7 @@ function createTrayManager({
     return 'idle';
   }
 
-  function buildMenu(snap) {
+  function getTrayDetails(snap) {
     const canStop =
       snap.status === STATES.ARMING ||
       snap.status === STATES.LISTENING ||
@@ -56,13 +57,24 @@ function createTrayManager({
       ? sanitizeText(`${primary.name}: ${primary.title || primary.status}`, 56)
       : 'No media playing';
 
+    return {
+      canStop,
+      trackLine,
+      autoActivate: Boolean(snap.settings?.autoActivate),
+      statusLabel: snap.statusLabel,
+      dryRun: Boolean(snap.dryRun),
+      isShutdown: snap.lidClosedPauseAction !== 'suspend'
+    };
+  }
+
+  function buildMenu(snap, details) {
     const template = [
       {
-        label: `${APP_NAME} — ${snap.statusLabel}${snap.dryRun ? ' [DRY RUN]' : ''}`,
+        label: `${APP_NAME} — ${details.statusLabel}${details.dryRun ? ' [DRY RUN]' : ''}`,
         enabled: false
       },
       {
-        label: trackLine,
+        label: details.trackLine,
         enabled: false
       },
       { type: 'separator' },
@@ -73,14 +85,14 @@ function createTrayManager({
       {
         label: 'Auto-activate',
         type: 'checkbox',
-        checked: Boolean(snap.settings?.autoActivate),
+        checked: details.autoActivate,
         click: (menuItem) => {
           coordinator.updateSettings({ autoActivate: Boolean(menuItem.checked) });
         }
       },
       {
         label: 'Stop Listening Mode',
-        enabled: canStop,
+        enabled: details.canStop,
         click: () => {
           coordinator.stopListening().catch((err) => {
             logger?.error('Tray stopListening failed', { error: err.message });
@@ -88,10 +100,10 @@ function createTrayManager({
         }
       },
       {
-        label: 'Finish & Sleep…',
+        label: details.isShutdown ? 'Finish & Shut Down…' : 'Finish & Sleep…',
         click: () => {
           onConfirmFinishAndSleep().catch((err) => {
-            logger?.error('Tray Finish & Sleep failed', { error: err.message });
+            logger?.error('Tray Finish action failed', { error: err.message });
           });
         }
       },
@@ -112,8 +124,22 @@ function createTrayManager({
       currentVariant = nextVariant;
       tray.setImage(icons[nextVariant] || icons.idle);
     }
-    tray.setToolTip(`${APP_NAME}: ${snap.statusLabel}${snap.dryRun ? ' (DRY RUN)' : ''}`);
-    tray.setContextMenu(buildMenu(snap));
+    const details = getTrayDetails(snap);
+    const key = [
+      nextVariant,
+      details.statusLabel,
+      details.dryRun,
+      details.canStop,
+      details.autoActivate,
+      details.isShutdown,
+      details.trackLine
+    ].join('|');
+    if (key === lastTrayKey) {
+      return;
+    }
+    lastTrayKey = key;
+    tray.setToolTip(`${APP_NAME}: ${details.statusLabel}${details.dryRun ? ' (DRY RUN)' : ''}`);
+    tray.setContextMenu(buildMenu(snap, details));
   }
 
   function init(initialSnap) {

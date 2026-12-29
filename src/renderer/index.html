@@ -77,13 +77,13 @@
           <svg class="moon-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
             <path fill="currentColor" d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 1 0 9.79 9.79z"/>
           </svg>
-          <span>Finish &amp; Sleep</span>
+          <span id="finish-btn-label">Finish &amp; Shut Down</span>
         </button>
 
-        <div id="confirm-sleep-box" class="confirm-box hidden" role="group" aria-label="Confirm Finish and Sleep">
-          <p class="confirm-text">Stop tracked music, restore lid settings, lock screen, and sleep?</p>
+        <div id="confirm-sleep-box" class="confirm-box hidden" role="group" aria-label="Confirm Finish action">
+          <p id="confirm-sleep-text" class="confirm-text">Stop tracked music, restore lid settings, lock screen, and shut down?</p>
           <div class="confirm-actions">
-            <button id="confirm-sleep-yes" class="btn btn-sleep-confirm" type="button">Confirm sleep</button>
+            <button id="confirm-sleep-yes" class="btn btn-sleep-confirm" type="button">Confirm shut down</button>
             <button id="confirm-sleep-cancel" class="btn btn-secondary" type="button">Cancel</button>
           </div>
         </div>
@@ -111,9 +111,20 @@
         <div class="setting-row">
           <div>
             <label class="setting-label" for="set-lid-pause-timeout">Lid-closed pause timeout (seconds)</label>
-            <p class="setting-help">Sleep if paused with lid closed (15–600 s, or 0 to disable)</p>
+            <p class="setting-help">Act if paused with lid closed (15–3600 s, default 1200 = 20 min, 0 disables)</p>
           </div>
-          <input id="set-lid-pause-timeout" class="num-input" type="number" min="0" max="600" step="1">
+          <input id="set-lid-pause-timeout" class="num-input" type="number" min="0" max="3600" step="1">
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <label class="setting-label" for="set-lid-pause-action">Finish &amp; pause end action</label>
+            <p class="setting-help">Action on Finish button or 20-minute pause timeout</p>
+          </div>
+          <select id="set-lid-pause-action" class="select-input">
+            <option value="shutdown">Shut down</option>
+            <option value="suspend">Sleep (suspend)</option>
+          </select>
         </div>
 
         <div class="setting-row">
