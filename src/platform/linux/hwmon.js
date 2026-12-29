@@ -15,6 +15,7 @@ function createHwmonReader(options = {}) {
   const fsImpl = options.fsImpl || fs;
   const hwmonRoot = options.hwmonRoot || '/sys/class/hwmon';
   const thermalRoot = options.thermalRoot || '/sys/class/thermal';
+  let cachedSensor = null;
 
   function readTrimmed(filePath) {
     try {
@@ -110,12 +111,27 @@ function createHwmonReader(options = {}) {
    * @returns {{ available: boolean, celsius: number|null, source: string|null, path: string|null }}
    */
   function readTemperature() {
+    if (cachedSensor) {
+      const milliC = parseIntSafe(readTrimmed(cachedSensor.path));
+      if (milliC !== null) {
+        return {
+          available: true,
+          celsius: milliC / 1000,
+          source: cachedSensor.source,
+          path: cachedSensor.path
+        };
+      }
+      cachedSensor = null;
+    }
+
     const coretemp = readCoretempSensor();
     if (coretemp) {
+      cachedSensor = { path: coretemp.path, source: coretemp.source };
       return coretemp;
     }
     const thermal = readThermalZoneFallback();
     if (thermal) {
+      cachedSensor = { path: thermal.path, source: thermal.source };
       return thermal;
     }
     return {

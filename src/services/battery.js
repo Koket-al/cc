@@ -115,9 +115,23 @@ function createBatteryService({
 
   /**
    * Called on the 5-second safety sampling loop while Listening/Grace is active.
+   * Reuses the signal-driven UPower snapshot to avoid spawning `gdbus` every 5s,
+   * refreshing via D-Bus only to confirm a critical battery reading or recover
+   * from an unavailable snapshot.
    */
   async function sampleTick() {
-    const snap = await upower.refresh();
+    let snap = upower.getSnapshot();
+    const settings = getSettings();
+    const needsLiveConfirm =
+      !snap ||
+      !snap.available ||
+      (snap.onBattery === true &&
+        typeof snap.percentage === 'number' &&
+        snap.percentage <= settings.batteryCriticalPct);
+
+    if (needsLiveConfirm) {
+      snap = await upower.refresh();
+    }
     return evaluateSnapshot(snap, { countCriticalSample: true });
   }
 

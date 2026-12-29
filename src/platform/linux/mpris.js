@@ -258,7 +258,7 @@ function createMprisAdapter({ runner, logger }) {
     refreshTimer = setTimeout(() => {
       refreshTimer = null;
       refreshPlayers().catch(() => {});
-    }, 50);
+    }, 100);
   }
 
   function startFollowProcess() {
@@ -308,8 +308,7 @@ function createMprisAdapter({ runner, logger }) {
       'dbus-monitor',
       [
         '--session',
-        "type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'",
-        "type='signal',path='/org/mpris/MediaPlayer2',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'"
+        "type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'"
       ],
       { mutating: false }
     );
@@ -317,7 +316,7 @@ function createMprisAdapter({ runner, logger }) {
     if (dbusMonitorChild.stdout) {
       dbusMonitorChild.stdout.setEncoding('utf8');
       dbusMonitorChild.stdout.on('data', (chunk) => {
-        if (chunk.includes('NameOwnerChanged') || chunk.includes('PropertiesChanged')) {
+        if (chunk.includes('NameOwnerChanged')) {
           scheduleRefresh();
         }
       });
