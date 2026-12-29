@@ -47,6 +47,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   displayReassertIntervalMs: 30000,
   lockOnLidClose: true,
   displayOffOnLidClose: true,
+  powerSaverOnLidClose: true,
   globalShortcut: '',
   ignoredPlayers: [],
   startAtLogin: false
