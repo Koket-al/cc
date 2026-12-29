@@ -34,7 +34,7 @@ Verified directly from installed system files and GSettings on Linux Mint 22.3 /
 
 - Measured optimized tray-only (`--hidden`) footprint via `smaps_rollup` + `top -b -d 3 -n 2`: **`0.0%` CPU** across all Electron processes, main `RES=143.7–144.4 MB` (`PSS=48.4 MB`), software compositor `RES=99.8 MB` (`PSS=25.8 MB`), total physical `PSS` across Electron + 5 monitors = **`120.6 MB`** (`120,604 KB`), with zero periodic `gdbus call` forks on 5s safety ticks, cached `hwmon` sysfs reads, memoized tray menu rebuilds, and `info`-level default logging.
 - **Closed-lid battery & heat optimizations:** Added `src/platform/linux/powerprofile.js` (`powerSaverOnLidClose: true` default, restores previous `powerprofilesctl` profile on lid open/teardown/crash recovery via `original-settings.json`), automatic Chromium `BrowserWindow` teardown and tray-update suppression while lid is closed in Listening/Grace, closed-lid telemetry snapshot suppression when window is closed, and adaptive `xset q` DPMS backoff (`30s` -> `120s` after 2 consecutive `Off` checks). Live behavior will be verified at Gate C.
-- Unit tests (`npm test`): **41/41 pass** on both `/usr/bin/node` (`v20.20.2`) and `nvm` Node `v24.22.2`; `npm run doctor`: **18/18** checks pass/warn (0 failed).
+- Unit tests (`npm test`): **42/42 pass** on both `/usr/bin/node` (`v20.20.2`) and `nvm` Node `v24.22.2`; `npm run doctor`: **18/18** checks pass/warn (0 failed).
 
 ## Definition of Done Checklist
 

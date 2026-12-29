@@ -9,6 +9,8 @@
     "test": "node --test tests/*.test.js",
     "doctor": "node scripts/doctor.js",
     "recover": "node scripts/recover.js",
+    "install:desktop": "node scripts/install-desktop.js",
+    "uninstall:desktop": "node scripts/install-desktop.js --uninstall",
     "dist": "electron-builder --linux deb"
   },
   "keywords": [

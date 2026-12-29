@@ -120,6 +120,12 @@ if (isRecoverCli) {
 async function startApplication() {
   app.setName(APP_NAME);
   app.setAppUserModelId(APP_ID);
+  if (typeof app.setDesktopName === 'function') {
+    app.setDesktopName(`${APP_ID}.desktop`);
+  }
+  if (!app.commandLine.hasSwitch('class')) {
+    app.commandLine.appendSwitch('class', APP_ID);
+  }
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch('disable-gpu-compositing');
   app.commandLine.appendSwitch('renderer-process-limit', '1');

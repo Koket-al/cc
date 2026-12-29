@@ -38,6 +38,12 @@ A personal Linux Mint Cinnamon desktop utility that lets you close your laptop l
    npm run start:live
    ```
 
+5. **Pin to Cinnamon panel & launch with `cc` from any terminal:**
+   ```bash
+   npm run install:desktop
+   ```
+   Installs `~/.local/bin/closed-chord`, `~/.local/bin/cc` (launches Closed Chord with `cc` and forwards compiler flags to `/usr/bin/cc`), `~/.local/share/applications/closed-chord.desktop`, the icon, and pins Closed Chord onto Cinnamon's `grouped-window-list` dock (`npm run uninstall:desktop` removes them).
+
 ---
 
 ## How Modes & Controls Work

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Closed Chord
+GenericName=Lid-Closed Audio Guard
+Comment=Keep music playing safely with the laptop lid closed
+Exec=closed-chord
+Icon=closed-chord
+Terminal=false
+Categories=AudioVideo;Utility;
+StartupNotify=true
+StartupWMClass=closed-chord
