@@ -205,6 +205,7 @@
     document.getElementById('set-lid-pause-action').value = settings.lidClosedPauseAction || 'shutdown';
     document.getElementById('set-lock-lid').checked = Boolean(settings.lockOnLidClose);
     document.getElementById('set-display-off').checked = Boolean(settings.displayOffOnLidClose);
+    document.getElementById('set-power-saver').checked = Boolean(settings.powerSaverOnLidClose);
     document.getElementById('set-bat-warn').value = settings.batteryWarningPct;
     document.getElementById('set-bat-crit').value = settings.batteryCriticalPct;
     document.getElementById('set-temp-open-warn').value = settings.tempOpenWarningC;
@@ -257,6 +258,7 @@
       lidClosedPauseAction: document.getElementById('set-lid-pause-action').value,
       lockOnLidClose: document.getElementById('set-lock-lid').checked,
       displayOffOnLidClose: document.getElementById('set-display-off').checked,
+      powerSaverOnLidClose: document.getElementById('set-power-saver').checked,
       batteryWarningPct: Number(document.getElementById('set-bat-warn').value),
       batteryCriticalPct: Number(document.getElementById('set-bat-crit').value),
       tempOpenWarningC: Number(document.getElementById('set-temp-open-warn').value),
