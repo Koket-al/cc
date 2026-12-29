@@ -7,6 +7,7 @@ const { createLogger } = require('../../core/logger');
 const { resolveStatePaths } = require('../../core/defaults');
 const { createCommandRunner } = require('./exec');
 const { createGSettingsAdapter } = require('./gsettings');
+const { createPowerProfileAdapter } = require('./powerprofile');
 const { createUPowerAdapter } = require('./upower');
 const { createScreensaverAdapter } = require('./screensaver');
 const { createSuspendAdapter } = require('./suspend');
@@ -133,11 +134,13 @@ async function runWatchdogDaemon() {
 
   const runner = createCommandRunner({ dryRun, logger });
   const gsettings = createGSettingsAdapter({ runner });
+  const powerprofile = createPowerProfileAdapter({ runner, logger });
   const upower = createUPowerAdapter({ runner, logger });
   const screensaver = createScreensaverAdapter({ runner, logger });
   const suspend = createSuspendAdapter({ runner, logger });
   const recovery = createRecoveryManager({
     gsettings,
+    powerprofile,
     upower,
     screensaver,
     suspend,

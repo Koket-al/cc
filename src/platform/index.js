@@ -10,6 +10,7 @@ const { createMprisAdapter } = require('./linux/mpris');
 const { createInhibitorAdapter } = require('./linux/inhibitor');
 const { createScreensaverAdapter } = require('./linux/screensaver');
 const { createDpmsAdapter } = require('./linux/dpms');
+const { createPowerProfileAdapter } = require('./linux/powerprofile');
 const { createSuspendAdapter } = require('./linux/suspend');
 const { createRecoveryManager } = require('./linux/recovery');
 const { spawnWatchdog } = require('./linux/watchdog');
@@ -50,9 +51,11 @@ function createPlatform(options = {}) {
   const inhibitor = createInhibitorAdapter({ runner, logger });
   const screensaver = createScreensaverAdapter({ runner, logger });
   const dpms = createDpmsAdapter({ runner, logger });
+  const powerprofile = createPowerProfileAdapter({ runner, logger });
   const suspend = createSuspendAdapter({ runner, logger });
   const recovery = createRecoveryManager({
     gsettings,
+    powerprofile,
     upower,
     screensaver,
     suspend,
@@ -72,6 +75,7 @@ function createPlatform(options = {}) {
     inhibitor,
     screensaver,
     dpms,
+    powerprofile,
     suspend,
     recovery,
     spawnWatchdog: (opts) => spawnWatchdog({ ...opts, logger })
