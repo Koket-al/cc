@@ -27,6 +27,8 @@ const { LID_ACTION_KEYS, SAFE_LID_ACTION } = require('../core/defaults');
 function createPowerService({ platform, mediaService, logger, onNotification }) {
   let watchdogHandle = null;
   let activeArm = false;
+  let savedPowerProfile = null;
+  let consecutiveMonitorOff = 0;
 
   function notify(title, body, urgency = 'normal') {
     logger?.info(`Notice: ${title} — ${body}`);
@@ -153,7 +155,13 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
     stopWatchdog();
   }
 
-  async function handleProtectedLidClose({ lock = true, displayOff = true, awayMessage } = {}) {
+  async function handleProtectedLidClose({
+    lock = true,
+    displayOff = true,
+    powerSaver = true,
+    awayMessage
+  } = {}) {
+    consecutiveMonitorOff = 0;
     const results = {};
     if (lock) {
       results.lock = await platform.screensaver.lock({ awayMessage });
@@ -163,6 +171,23 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
     }
     if (displayOff) {
       results.dpms = await platform.dpms.forceOff();
+    }
+    if (powerSaver && platform.powerprofile) {
+      try {
+        const cur = await platform.powerprofile.getProfile();
+        if (cur.available && cur.profile && cur.profile !== 'power-saver') {
+          if (!platform.runner.isDryRun() && typeof platform.recovery.setOriginalPowerProfile === 'function') {
+            platform.recovery.setOriginalPowerProfile(cur.profile);
+          }
+          savedPowerProfile = cur.profile;
+          results.powerProfile = await platform.powerprofile.setPowerSaver();
+        } else {
+          results.powerProfile = { ok: true, skipped: true, profile: cur.profile || null, available: cur.available };
+        }
+      } catch (err) {
+        logger?.warn('Could not enable power-saver profile on lid close', { error: err.message });
+        results.powerProfile = { ok: false, error: err.message };
+      }
     }
     return results;
   }
@@ -177,14 +202,37 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
   async function reassertDisplayOffIfNeeded() {
     const q = await platform.dpms.query();
     if (!q.ok || q.monitorState === 'On' || q.monitorState === 'unknown') {
+      consecutiveMonitorOff = 0;
       logger?.debug('Re-asserting display off while lid closed', { monitorState: q.monitorState });
-      return platform.dpms.forceOff();
+      const res = await platform.dpms.forceOff();
+      return { ...res, consecutiveOff: 0, backoffActive: false };
     }
-    return { ok: true, skipped: true, monitorState: q.monitorState };
+    consecutiveMonitorOff += 1;
+    return {
+      ok: true,
+      skipped: true,
+      monitorState: q.monitorState,
+      consecutiveOff: consecutiveMonitorOff,
+      backoffActive: consecutiveMonitorOff >= 2
+    };
   }
 
   async function handleProtectedLidOpen() {
-    return platform.dpms.forceOn();
+    consecutiveMonitorOff = 0;
+    const dpmsRes = await platform.dpms.forceOn();
+    if (savedPowerProfile && platform.powerprofile) {
+      const target = savedPowerProfile;
+      savedPowerProfile = null;
+      try {
+        if (!platform.runner.isDryRun() && typeof platform.recovery.setOriginalPowerProfile === 'function') {
+          platform.recovery.setOriginalPowerProfile(null);
+        }
+        await platform.powerprofile.setProfile(target);
+      } catch (err) {
+        logger?.warn('Could not restore power profile on lid open', { target, error: err.message });
+      }
+    }
+    return dpmsRes;
   }
 
   /**
@@ -239,6 +287,7 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
     steps.push({ step: 'end-listening-mode', ok: true, reason });
 
     // Step 3: Restore original settings and verify by read-back
+    consecutiveMonitorOff = 0;
     try {
       const restoreRes = await platform.recovery.restoreAndVerify({
         dryRun,
@@ -248,9 +297,17 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
       if (!restoreRes.ok) {
         notify('Settings restore warning', restoreRes.error || 'Could not verify restored lid settings', 'critical');
       }
+      const recoveredProfile =
+        Array.isArray(restoreRes?.restoredKeys) &&
+        restoreRes.restoredKeys.some((r) => r.key === 'power-profile');
+      if (savedPowerProfile && platform.powerprofile && !recoveredProfile) {
+        await platform.powerprofile.setProfile(savedPowerProfile);
+      }
+      savedPowerProfile = null;
     } catch (err) {
       logger?.error('Teardown step 3 (restore) failed', { error: err.message });
       steps.push({ step: 'restore-settings', ok: false, error: err.message });
+      savedPowerProfile = null;
     }
     stopWatchdog();
 
@@ -330,6 +387,7 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
   async function emergencyCleanup({ handleClosedLid = false } = {}) {
     const dryRun = platform.runner.isDryRun();
     activeArm = false;
+    consecutiveMonitorOff = 0;
     let res = { needed: false, ok: true };
     try {
       res = await platform.recovery.restoreAndVerify({
@@ -339,6 +397,17 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
     } catch (err) {
       logger?.error('Emergency settings restore failed', { error: err.message });
     }
+    const recoveredProfile =
+      Array.isArray(res?.restoredKeys) &&
+      res.restoredKeys.some((r) => r.key === 'power-profile');
+    if (savedPowerProfile && platform.powerprofile && !recoveredProfile) {
+      try {
+        await platform.powerprofile.setProfile(savedPowerProfile);
+      } catch {
+        // Ignore
+      }
+    }
+    savedPowerProfile = null;
     try {
       await platform.inhibitor.release();
     } catch {
