@@ -34,8 +34,9 @@ const SAFE_LID_ACTION = 'nothing';
 const DEFAULT_SETTINGS = Object.freeze({
   autoActivate: true,
   playbackDebounceMs: 3000,
-  idleTimeoutMinutes: 15,
-  lidClosedPauseTimeoutSec: 60,
+  idleTimeoutMinutes: 20,
+  lidClosedPauseTimeoutSec: 1200,
+  lidClosedPauseAction: 'shutdown',
   batteryWarningPct: 20,
   batteryCriticalPct: 10,
   tempOpenWarningC: 80,

@@ -32,8 +32,8 @@ function uniqueStrings(list) {
  * @returns {number}
  */
 function getEffectiveLidClosedPauseMs(config = {}) {
-  const idleTimeoutMs = config.idleTimeoutMs ?? 15 * 60 * 1000;
-  const pauseMs = config.lidClosedPauseTimeoutMs ?? 60 * 1000;
+  const idleTimeoutMs = config.idleTimeoutMs ?? 20 * 60 * 1000;
+  const pauseMs = config.lidClosedPauseTimeoutMs ?? 20 * 60 * 1000;
   if (pauseMs <= 0) {
     return 0;
   }
@@ -55,12 +55,13 @@ function createInitialState(lidIsClosed = false) {
     lidClosedPauseStartedAt: null,
     lidIsClosed: Boolean(lidIsClosed),
     finishReason: null,
-    suspendRequested: false
+    suspendRequested: false,
+    powerAction: 'suspend'
   };
 }
 
 function enterGrace(state, now, config, extraEffects = []) {
-  const idleTimeoutMs = config.idleTimeoutMs ?? 15 * 60 * 1000;
+  const idleTimeoutMs = config.idleTimeoutMs ?? 20 * 60 * 1000;
   const effectivePauseMs = getEffectiveLidClosedPauseMs(config);
   const startLidPause = Boolean(state.lidIsClosed && effectivePauseMs > 0);
   const effects = [
@@ -87,7 +88,7 @@ function enterGrace(state, now, config, extraEffects = []) {
   };
 }
 
-function transitionToFinishing(state, reason, forceSuspend = false) {
+function transitionToFinishing(state, reason, forceSuspend = false, powerAction = 'suspend') {
   const shouldSuspend =
     reason === END_TRIGGERS.FINISH_AND_SLEEP ||
     Boolean(forceSuspend) ||
@@ -103,6 +104,7 @@ function transitionToFinishing(state, reason, forceSuspend = false) {
       type: 'RUN_TEARDOWN',
       reason,
       suspendRequested: shouldSuspend,
+      powerAction,
       trackedPlayers: [...state.trackedPlayers]
     }
   ];
@@ -116,7 +118,8 @@ function transitionToFinishing(state, reason, forceSuspend = false) {
       graceStartedAt: null,
       lidClosedPauseStartedAt: null,
       finishReason: reason,
-      suspendRequested: shouldSuspend
+      suspendRequested: shouldSuspend,
+      powerAction
     },
     effects
   };
@@ -340,7 +343,10 @@ function transition(state, event, config = {}) {
       if (state.status !== STATES.GRACE) {
         return { state, effects: [] };
       }
-      return transitionToFinishing(state, END_TRIGGERS.IDLE_TIMEOUT, false);
+      const action = state.lidIsClosed
+        ? (config.lidClosedPauseAction === 'suspend' ? 'suspend' : 'shutdown')
+        : 'suspend';
+      return transitionToFinishing(state, END_TRIGGERS.IDLE_TIMEOUT, false, action);
     }
 
     case 'LID_CLOSED_PAUSE_TIMEOUT_ELAPSED': {
@@ -351,20 +357,25 @@ function transition(state, event, config = {}) {
       ) {
         return { state, effects: [] };
       }
-      return transitionToFinishing(state, END_TRIGGERS.LID_CLOSED_PAUSE_TIMEOUT, true);
+      const action = config.lidClosedPauseAction === 'suspend' ? 'suspend' : 'shutdown';
+      return transitionToFinishing(state, END_TRIGGERS.LID_CLOSED_PAUSE_TIMEOUT, true, action);
     }
 
     case 'END_TRIGGER': {
       const reason = event.reason || END_TRIGGERS.MANUAL_STOP;
+      const finishAction =
+        reason === END_TRIGGERS.FINISH_AND_SLEEP
+          ? (config.finishPowerAction === 'suspend' ? 'suspend' : 'shutdown')
+          : 'suspend';
       if (
         state.status === STATES.ARMING ||
         state.status === STATES.LISTENING ||
         state.status === STATES.GRACE
       ) {
-        return transitionToFinishing(state, reason, Boolean(event.forceSuspend));
+        return transitionToFinishing(state, reason, Boolean(event.forceSuspend), finishAction);
       }
       if (state.status === STATES.IDLE && reason === END_TRIGGERS.FINISH_AND_SLEEP) {
-        return transitionToFinishing(state, reason, true);
+        return transitionToFinishing(state, reason, true, finishAction);
       }
       return { state, effects: [] };
     }

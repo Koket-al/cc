@@ -24,7 +24,11 @@ function normalizeLidClosedPauseTimeoutSec(value) {
   if (rounded <= 0) {
     return 0;
   }
-  return Math.min(600, Math.max(15, rounded));
+  return Math.min(3600, Math.max(15, rounded));
+}
+
+function normalizeLidClosedPauseAction(value) {
+  return value === 'suspend' ? 'suspend' : 'shutdown';
 }
 
 /**
@@ -65,6 +69,7 @@ function normalizeSettings(raw = {}) {
     playbackDebounceMs: clampNumber(src.playbackDebounceMs, 500, 15000, DEFAULT_SETTINGS.playbackDebounceMs),
     idleTimeoutMinutes: clampNumber(src.idleTimeoutMinutes, 1, 240, DEFAULT_SETTINGS.idleTimeoutMinutes),
     lidClosedPauseTimeoutSec: normalizeLidClosedPauseTimeoutSec(src.lidClosedPauseTimeoutSec),
+    lidClosedPauseAction: normalizeLidClosedPauseAction(src.lidClosedPauseAction),
     batteryWarningPct,
     batteryCriticalPct,
     tempOpenWarningC,

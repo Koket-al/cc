@@ -46,22 +46,41 @@ function createCoordinator({
       autoActivate: s.autoActivate,
       playbackDebounceMs: s.playbackDebounceMs,
       idleTimeoutMs: s.idleTimeoutMinutes * 60 * 1000,
-      lidClosedPauseTimeoutMs: (s.lidClosedPauseTimeoutSec ?? 60) * 1000,
+      lidClosedPauseTimeoutMs: (s.lidClosedPauseTimeoutSec ?? 1200) * 1000,
+      lidClosedPauseAction: s.lidClosedPauseAction || 'shutdown',
+      finishPowerAction: s.lidClosedPauseAction || 'shutdown',
       lockOnLidClose: s.lockOnLidClose,
       displayOffOnLidClose: s.displayOffOnLidClose
     };
   }
 
-  function formatLockScreenStatus(status) {
-    const effectiveSec = Math.round(getEffectiveLidClosedPauseMs(getSessionConfig()) / 1000);
-    if (status === STATES.GRACE) {
-      return effectiveSec > 0
-        ? `Closed Chord: Audio paused - sleeping in ${effectiveSec}s`
-        : 'Closed Chord: Listening Mode active (paused)';
+  function formatShortDuration(sec) {
+    if (sec >= 60 && sec % 60 === 0) {
+      return `${sec / 60}m`;
     }
-    return effectiveSec > 0
-      ? `Closed Chord: Listening Mode active - pause audio to sleep in ${effectiveSec}s`
-      : 'Closed Chord: Listening Mode active';
+    return `${sec}s`;
+  }
+
+  function formatLockScreenStatus(status) {
+    const cfg = getSessionConfig();
+    const effectiveSec = Math.round(getEffectiveLidClosedPauseMs(cfg) / 1000);
+    const isShutdown = cfg.lidClosedPauseAction !== 'suspend';
+    if (status === STATES.GRACE) {
+      if (effectiveSec <= 0) {
+        return 'Closed Chord: Listening Mode active (paused)';
+      }
+      const dur = formatShortDuration(effectiveSec);
+      return isShutdown
+        ? `Closed Chord: Audio paused - shutting down in ${dur}`
+        : `Closed Chord: Audio paused - sleeping in ${dur}`;
+    }
+    if (effectiveSec <= 0) {
+      return 'Closed Chord: Listening Mode active';
+    }
+    const dur = formatShortDuration(effectiveSec);
+    return isShutdown
+      ? `Closed Chord: Listening Mode active - pause audio to shut down in ${dur}`
+      : `Closed Chord: Listening Mode active - pause audio to sleep in ${dur}`;
   }
 
   function clearTimer(ref) {
@@ -117,6 +136,7 @@ function createCoordinator({
       lidClosedPauseStartedAt: sessionState.lidClosedPauseStartedAt,
       lidClosedPauseEffectiveMs,
       lidClosedPauseRemainingMs,
+      lidClosedPauseAction: settings.lidClosedPauseAction || 'shutdown',
       media,
       lid,
       battery,
@@ -321,6 +341,7 @@ function createCoordinator({
         const res = await powerService.teardown({
           reason: effect.reason,
           suspendRequested: effect.suspendRequested,
+          powerAction: effect.powerAction || 'suspend',
           trackedPlayers: effect.trackedPlayers,
           lidIsClosed: sessionState.lidIsClosed,
           lockOnLidClose: settingsStore.get().lockOnLidClose

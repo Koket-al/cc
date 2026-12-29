@@ -202,6 +202,7 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
   async function teardown({
     reason,
     suspendRequested,
+    powerAction = 'suspend',
     trackedPlayers = [],
     lidIsClosed = false,
     lockOnLidClose = true
@@ -286,25 +287,28 @@ function createPowerService({ platform, mediaService, logger, onNotification }) 
       steps.push({ step: 'release-inhibitor', ok: false, error: err.message });
     }
 
-    // Step 6: Request normal suspend when required
+    // Step 6: Request normal suspend or shutdown when required
     let suspended = false;
     let suspendRefused = false;
     if (suspendRequested) {
       try {
-        const suspRes = await platform.suspend.requestSuspend();
-        steps.push({ step: 'suspend', ...suspRes });
+        const useShutdown = powerAction === 'shutdown' && typeof platform.suspend.requestPowerOff === 'function';
+        const suspRes = useShutdown
+          ? await platform.suspend.requestPowerOff()
+          : await platform.suspend.requestSuspend();
+        steps.push({ step: useShutdown ? 'poweroff' : 'suspend', ...suspRes });
         suspended = Boolean(suspRes.ok);
         suspendRefused = Boolean(suspRes.refused);
         if (suspendRefused) {
           notify(
-            'Suspend refused',
-            suspRes.error || 'System refused suspend; settings are restored.',
+            useShutdown ? 'Shutdown refused' : 'Suspend refused',
+            suspRes.error || `System refused ${useShutdown ? 'shutdown' : 'suspend'}; settings are restored.`,
             'critical'
           );
         }
       } catch (err) {
-        logger?.error('Teardown step 6 (suspend) failed', { error: err.message });
-        steps.push({ step: 'suspend', ok: false, error: err.message });
+        logger?.error('Teardown step 6 (power action) failed', { error: err.message, powerAction });
+        steps.push({ step: powerAction === 'shutdown' ? 'poweroff' : 'suspend', ok: false, error: err.message });
         suspendRefused = true;
       }
     } else {
