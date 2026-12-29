@@ -32,19 +32,21 @@ const { createRecoveryManager } = require('../src/platform/linux/recovery');
 const CFG = {
   autoActivate: true,
   playbackDebounceMs: 3000,
-  idleTimeoutMs: 15 * 60 * 1000,
-  lidClosedPauseTimeoutMs: 60 * 1000,
+  idleTimeoutMs: 20 * 60 * 1000,
+  lidClosedPauseTimeoutMs: 20 * 60 * 1000,
+  lidClosedPauseAction: 'shutdown',
+  finishPowerAction: 'shutdown',
   lockOnLidClose: true,
   displayOffOnLidClose: true
 };
 
 test('Effective lid-closed pause timeout uses min(lidClosedPauseTimeoutMs, idleTimeoutMs) and 0 disables', () => {
-  assert.equal(getEffectiveLidClosedPauseMs({ idleTimeoutMs: 900000, lidClosedPauseTimeoutMs: 60000 }), 60000);
-  assert.equal(getEffectiveLidClosedPauseMs({ idleTimeoutMs: 60000, lidClosedPauseTimeoutMs: 120000 }), 60000);
-  assert.equal(getEffectiveLidClosedPauseMs({ idleTimeoutMs: 900000, lidClosedPauseTimeoutMs: 0 }), 0);
+  assert.equal(getEffectiveLidClosedPauseMs({ idleTimeoutMs: 1200000, lidClosedPauseTimeoutMs: 1200000 }), 1200000);
+  assert.equal(getEffectiveLidClosedPauseMs({ idleTimeoutMs: 60000, lidClosedPauseTimeoutMs: 1200000 }), 60000);
+  assert.equal(getEffectiveLidClosedPauseMs({ idleTimeoutMs: 1200000, lidClosedPauseTimeoutMs: 0 }), 0);
 });
 
-test('Pause with lid closed finishes at timeout and requests suspend without confirmation', () => {
+test('Pause with lid closed finishes at 20m timeout and requests shutdown without confirmation', () => {
   let state = {
     ...createInitialState(true),
     status: STATES.LISTENING,
@@ -58,16 +60,18 @@ test('Pause with lid closed finishes at timeout and requests suspend without con
   assert.equal(state.lidClosedPauseStartedAt, 1000);
   const lidPauseEff = res.effects.find((e) => e.type === 'SCHEDULE_LID_CLOSED_PAUSE_TIMEOUT');
   assert.ok(lidPauseEff);
-  assert.equal(lidPauseEff.delayMs, 60000);
+  assert.equal(lidPauseEff.delayMs, 1200000);
 
-  res = transition(state, { type: 'LID_CLOSED_PAUSE_TIMEOUT_ELAPSED', now: 61000 }, CFG);
+  res = transition(state, { type: 'LID_CLOSED_PAUSE_TIMEOUT_ELAPSED', now: 1201000 }, CFG);
   state = res.state;
   assert.equal(state.status, STATES.FINISHING);
   assert.equal(state.suspendRequested, true);
+  assert.equal(state.powerAction, 'shutdown');
   assert.equal(state.lidClosedPauseStartedAt, null);
   const td = res.effects.find((e) => e.type === 'RUN_TEARDOWN');
   assert.equal(td.reason, END_TRIGGERS.LID_CLOSED_PAUSE_TIMEOUT);
   assert.equal(td.suspendRequested, true);
+  assert.equal(td.powerAction, 'shutdown');
 });
 
 test('Resuming playback resets the lid-closed pause timer', () => {
@@ -83,20 +87,20 @@ test('Resuming playback resets the lid-closed pause timer', () => {
   state = res.state;
   assert.equal(state.lidClosedPauseStartedAt, 1000);
 
-  // Resume at t=45000 -> Listening, cancels timer
-  res = transition(state, { type: 'MEDIA_UPDATED', playingPlayerIds: ['brave.instance100'], now: 45000 }, CFG);
+  // Resume at t=15000 -> Listening, cancels timer
+  res = transition(state, { type: 'MEDIA_UPDATED', playingPlayerIds: ['brave.instance100'], now: 15000 }, CFG);
   state = res.state;
   assert.equal(state.status, STATES.LISTENING);
   assert.equal(state.lidClosedPauseStartedAt, null);
   assert.ok(res.effects.some((e) => e.type === 'CANCEL_LID_CLOSED_PAUSE_TIMEOUT'));
 
-  // Pause again at t=100000 -> new timer starting from 100000
+  // Pause again at t=100000 -> new 20m timer starting from 100000
   res = transition(state, { type: 'MEDIA_UPDATED', playingPlayerIds: [], now: 100000 }, CFG);
   state = res.state;
   assert.equal(state.status, STATES.GRACE);
   assert.equal(state.lidClosedPauseStartedAt, 100000);
   const lidPauseEff = res.effects.find((e) => e.type === 'SCHEDULE_LID_CLOSED_PAUSE_TIMEOUT');
-  assert.equal(lidPauseEff.delayMs, 60000);
+  assert.equal(lidPauseEff.delayMs, 1200000);
 });
 
 test('Opening the lid cancels the lid-closed pause timer while keeping normal Grace active', () => {
@@ -182,6 +186,10 @@ test('Value 0 disables lidClosedPauseTimeoutSec so only normal idle timeout appl
 
   const expired = transition(state, { type: 'LID_CLOSED_PAUSE_TIMEOUT_ELAPSED', now: 61000 }, disabledCfg);
   assert.equal(expired.state.status, STATES.GRACE);
+
+  const idleExpired = transition(state, { type: 'IDLE_TIMEOUT_ELAPSED', now: 1201000 }, disabledCfg);
+  assert.equal(idleExpired.state.status, STATES.FINISHING);
+  assert.equal(idleExpired.state.powerAction, 'shutdown');
 });
 
 test('Idle never auto-arms on playback when lid is already closed', () => {
@@ -327,7 +335,22 @@ test('Coordinator with fake runner in dry-run enforces lid-closed pause expiry e
           b.args[2] === ''
       )
     );
-    assert.ok(blocked.some((b) => b.cmd === 'systemctl' && b.args[0] === 'suspend'));
+    assert.ok(blocked.some((b) => b.cmd === 'systemctl' && b.args[0] === 'poweroff'));
+
+    // Coordinator with lidIsClosed=true after start won't auto-arm when Idle if restarted closed;
+    // here lid started open, armed Listening, then closed -> now test setting lidClosedPauseAction='suspend'
+    settingsStore.save({ lidClosedPauseAction: 'suspend' });
+    upowerEmitter.emit('lid', { lidIsClosed: false, lidIsPresent: true, source: 'upower' });
+    await new Promise((r) => setTimeout(r, 30));
+    mprisEmitter.emit('players', [{ id: 'brave.instance1', name: 'Brave', status: 'Playing', title: 'Song', artist: 'Artist', canControl: true, canPause: true }]);
+    await new Promise((r) => setTimeout(r, 600));
+    upowerEmitter.emit('lid', { lidIsClosed: true, lidIsPresent: true, source: 'upower' });
+    await new Promise((r) => setTimeout(r, 30));
+    mprisEmitter.emit('players', [{ id: 'brave.instance1', name: 'Brave', status: 'Paused', title: 'Song', artist: 'Artist', canControl: true, canPause: true }]);
+    await new Promise((r) => setTimeout(r, 30));
+    runner.clearBlockedHistory();
+    await coordinator.dispatch({ type: 'LID_CLOSED_PAUSE_TIMEOUT_ELAPSED', now: Date.now() + 16000 });
+    assert.ok(runner.getBlockedHistory().some((b) => b.cmd === 'systemctl' && b.args[0] === 'suspend'));
 
     await coordinator.shutdown();
   } finally {

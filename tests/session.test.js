@@ -156,7 +156,7 @@ test('Invariant 6: Ending session for ANY trigger while lid is closed requests s
   }
 });
 
-test('Finish & Sleep transitions Finishing -> Suspending -> Idle on resume', () => {
+test('Finish & Shut Down / Sleep transitions Finishing -> Suspending -> Idle on resume', () => {
   let state = {
     ...createInitialState(false),
     status: STATES.LISTENING,
@@ -167,6 +167,7 @@ test('Finish & Sleep transitions Finishing -> Suspending -> Idle on resume', () 
   state = res.state;
   assert.equal(state.status, STATES.FINISHING);
   assert.equal(state.suspendRequested, true);
+  assert.equal(state.powerAction, 'shutdown');
 
   res = transition(state, { type: 'TEARDOWN_COMPLETED', suspended: true }, DEFAULT_CFG);
   state = res.state;

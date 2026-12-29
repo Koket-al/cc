@@ -94,7 +94,7 @@ function makeFakeHarness({
       return cb(null, '', '');
     }
 
-    if (cmd === 'systemctl' && args[0] === 'suspend') {
+    if (cmd === 'systemctl' && (args[0] === 'suspend' || args[0] === 'poweroff')) {
       if (suspendRefused) {
         const err = new Error('Operation inhibited');
         err.code = 1;
@@ -362,5 +362,26 @@ test('Screensaver monitor emits active-changed on org.cinnamon.ScreenSaver signa
   assert.equal(events.length, 1);
   assert.equal(events[0].active, true);
   ss.stopMonitor();
+});
+
+test('Live teardown with powerAction=shutdown restores settings, locks, releases inhibitor, then runs systemctl poweroff', async () => {
+  const h = makeFakeHarness({ dryRun: false });
+  try {
+    await h.power.arm();
+    const td = await h.power.teardown({
+      reason: 'lid-closed-pause-timeout',
+      suspendRequested: true,
+      powerAction: 'shutdown',
+      trackedPlayers: ['brave.instance15153'],
+      lidIsClosed: true
+    });
+    assert.equal(td.suspended, true);
+    assert.equal(h.gsettingsState['lid-close-ac-action'], "'suspend'");
+    assert.equal(h.gsettingsState['lid-close-battery-action'], "'suspend'");
+    assert.equal(fs.existsSync(h.stateFile), false);
+    assert.ok(h.executedCommands.some((c) => c.cmd === 'systemctl' && c.args[0] === 'poweroff'));
+  } finally {
+    h.cleanup();
+  }
 });
 

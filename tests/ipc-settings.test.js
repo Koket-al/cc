@@ -36,13 +36,17 @@ test('Settings store clamps values, persists JSON, and toggles autostart file cl
     const initial = store.load();
     assert.equal(initial.autoActivate, true);
     assert.equal(initial.startAtLogin, false);
-    assert.equal(initial.lidClosedPauseTimeoutSec, 60);
+    assert.equal(initial.idleTimeoutMinutes, 20);
+    assert.equal(initial.lidClosedPauseTimeoutSec, 1200);
+    assert.equal(initial.lidClosedPauseAction, 'shutdown');
 
-    // Check lidClosedPauseTimeoutSec validation rules: 0 disables, 1..14 -> 15, >600 -> 600
+    // Check lidClosedPauseTimeoutSec & lidClosedPauseAction validation rules
     assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 0 }).lidClosedPauseTimeoutSec, 0);
     assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 5 }).lidClosedPauseTimeoutSec, 15);
-    assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 900 }).lidClosedPauseTimeoutSec, 600);
-    assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 120 }).lidClosedPauseTimeoutSec, 120);
+    assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 9000 }).lidClosedPauseTimeoutSec, 3600);
+    assert.equal(normalizeSettings({ lidClosedPauseTimeoutSec: 1200 }).lidClosedPauseTimeoutSec, 1200);
+    assert.equal(normalizeSettings({ lidClosedPauseAction: 'suspend' }).lidClosedPauseAction, 'suspend');
+    assert.equal(normalizeSettings({ lidClosedPauseAction: 'bogus' }).lidClosedPauseAction, 'shutdown');
 
     const saved = store.save({
       idleTimeoutMinutes: 9999,
