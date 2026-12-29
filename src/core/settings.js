@@ -86,6 +86,8 @@ function normalizeSettings(raw = {}) {
     lockOnLidClose: src.lockOnLidClose !== undefined ? Boolean(src.lockOnLidClose) : DEFAULT_SETTINGS.lockOnLidClose,
     displayOffOnLidClose:
       src.displayOffOnLidClose !== undefined ? Boolean(src.displayOffOnLidClose) : DEFAULT_SETTINGS.displayOffOnLidClose,
+    powerSaverOnLidClose:
+      src.powerSaverOnLidClose !== undefined ? Boolean(src.powerSaverOnLidClose) : DEFAULT_SETTINGS.powerSaverOnLidClose,
     globalShortcut: sanitizeText(src.globalShortcut ?? DEFAULT_SETTINGS.globalShortcut, 64),
     ignoredPlayers: ignored,
     startAtLogin: src.startAtLogin !== undefined ? Boolean(src.startAtLogin) : DEFAULT_SETTINGS.startAtLogin
