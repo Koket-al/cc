@@ -15,7 +15,7 @@ function pad(str, len) {
 async function runDoctor() {
   const logger = createLogger({ level: 'error', writeToFile: false });
   const platform = createPlatform({ dryRun: true, logger });
-  const { runner, gsettings, hwmon, upower, logind, mpris } = platform;
+  const { runner, gsettings, hwmon, upower, logind, mpris, powerprofile } = platform;
 
   const checks = [];
   function record(name, status, detail) {
@@ -78,6 +78,15 @@ async function runDoctor() {
     inhibitList.ok
       ? `ok (csd-power handle-lid-switch=${hasCsdLid ? 'active' : 'not found'})`
       : 'missing'
+  );
+
+  const profSnap = await powerprofile.getProfile();
+  record(
+    'Power profile CLI',
+    profSnap.available ? 'PASS' : 'WARN',
+    profSnap.available
+      ? `powerprofilesctl active=${profSnap.profile}`
+      : (profSnap.error || 'powerprofilesctl unavailable (power-saver toggle skipped)')
   );
 
   const gdbusCheck = await runner.exec('which', ['gdbus'], { mutating: false });
