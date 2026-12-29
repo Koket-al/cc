@@ -180,17 +180,45 @@ function createCoordinator({
     temperatureService.resetCounters();
   }
 
-  function startDisplayReassert() {
-    if (dpmsReassertTimer) return;
-    const ms = settingsStore.get().displayReassertIntervalMs || 30000;
-    dpmsReassertTimer = setInterval(() => {
-      powerService.reassertDisplayOffIfNeeded().catch(() => {});
-    }, ms);
+  function scheduleNextDisplayReassert(delayMs) {
+    dpmsReassertTimer = clearTimer(dpmsReassertTimer);
+    dpmsReassertTimer = setTimeout(async () => {
+      dpmsReassertTimer = null;
+      if (
+        (sessionState.status !== STATES.LISTENING && sessionState.status !== STATES.GRACE) ||
+        !sessionState.lidIsClosed ||
+        !settingsStore.get().displayOffOnLidClose
+      ) {
+        return;
+      }
+      let nextDelay = settingsStore.get().displayReassertIntervalMs || 30000;
+      try {
+        const res = await powerService.reassertDisplayOffIfNeeded();
+        if (res && res.backoffActive) {
+          nextDelay = Math.max(nextDelay, 120000);
+        }
+      } catch {
+        // Ignore
+      }
+      if (
+        (sessionState.status === STATES.LISTENING || sessionState.status === STATES.GRACE) &&
+        sessionState.lidIsClosed &&
+        settingsStore.get().displayOffOnLidClose
+      ) {
+        scheduleNextDisplayReassert(nextDelay);
+      }
+    }, delayMs);
     if (typeof dpmsReassertTimer.unref === 'function') dpmsReassertTimer.unref();
   }
 
+  function startDisplayReassert() {
+    if (dpmsReassertTimer) return;
+    const ms = settingsStore.get().displayReassertIntervalMs || 30000;
+    scheduleNextDisplayReassert(ms);
+  }
+
   function stopDisplayReassert() {
-    dpmsReassertTimer = clearIntervalRef(dpmsReassertTimer);
+    dpmsReassertTimer = clearTimer(dpmsReassertTimer);
   }
 
   function setWindowVisible(visible) {
@@ -322,6 +350,7 @@ function createCoordinator({
         await powerService.handleProtectedLidClose({
           lock: effect.lock,
           displayOff: effect.displayOff,
+          powerSaver: Boolean(settingsStore.get().powerSaverOnLidClose),
           awayMessage: formatLockScreenStatus(sessionState.status)
         });
         break;
@@ -425,7 +454,11 @@ function createCoordinator({
     });
     lidService.on('degraded', (info) => setDegraded('lid', info?.reason || 'Lid/logind monitor degraded'));
 
-    batteryService.on('update', () => emitSnapshot());
+    batteryService.on('update', () => {
+      if (windowVisible || !sessionState.lidIsClosed) {
+        emitSnapshot();
+      }
+    });
     batteryService.on('warning', (snap) => {
       notify(
         'Low battery warning',
@@ -441,7 +474,11 @@ function createCoordinator({
       }).catch(() => {});
     });
 
-    temperatureService.on('update', () => emitSnapshot());
+    temperatureService.on('update', () => {
+      if (windowVisible || !sessionState.lidIsClosed) {
+        emitSnapshot();
+      }
+    });
     temperatureService.on('degraded', (info) => setDegraded('temperature', info?.reason || 'Sensor unavailable'));
     temperatureService.on('warning', (snap) => {
       notify(
